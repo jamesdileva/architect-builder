@@ -1,0 +1,491 @@
+import {
+  applyPatches,
+  enablePatches,
+  produceWithPatches,
+  type Patch,
+} from "immer";
+import {
+  DEFAULT_WALL_THICKNESS_NM,
+  createLevel,
+  isSafeIntNm,
+  type DisplayUnit,
+  type Level,
+  type Project,
+} from "./model";
+
+enablePatches();
+
+export const DEFAULT_MAX_HISTORY = 200;
+
+export type Command =
+  | { type: "renameProject"; name: string }
+  | { type: "setDisplayUnit"; displayUnit: DisplayUnit }
+  | {
+      type: "addLevel";
+      id: string;
+      name?: string;
+      elevation?: number;
+      height?: number;
+    }
+  | { type: "renameLevel"; levelId: string; name: string }
+  | { type: "deleteLevel"; levelId: string }
+  | { type: "addNode"; levelId: string; id: string; x: number; y: number }
+  | { type: "moveNode"; levelId: string; nodeId: string; x: number; y: number }
+  | { type: "deleteNode"; levelId: string; nodeId: string }
+  | {
+      type: "addWall";
+      levelId: string;
+      id: string;
+      startNodeId: string;
+      endNodeId: string;
+      thickness?: number;
+      height?: number;
+    }
+  | {
+      type: "updateWall";
+      levelId: string;
+      wallId: string;
+      thickness?: number;
+      /** Pass null to clear custom wall height and revert to the level height. */
+      height?: number | null;
+    }
+  | { type: "deleteWall"; levelId: string; wallId: string };
+
+export interface HistoryEntry {
+  label: string;
+  patches: Patch[];
+  inversePatches: Patch[];
+}
+
+export type CommandResult =
+  | { ok: true; state: Project; entry: HistoryEntry }
+  | { ok: false; error: string };
+
+class CommandValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CommandValidationError";
+  }
+}
+
+function findLevelOrThrow(draft: Project, levelId: string): Level {
+  const level = draft.levels.find((l) => l.id === levelId);
+  if (!level) {
+    throw new CommandValidationError(`Level "${levelId}" not found`);
+  }
+  return level;
+}
+
+function assertPositiveIntNm(value: number, label: string): void {
+  if (!isSafeIntNm(value) || value <= 0) {
+    throw new CommandValidationError(
+      `${label} must be a positive safe integer in nanometres`,
+    );
+  }
+}
+
+function assertCoordNm(value: number, label: string): void {
+  if (!isSafeIntNm(value)) {
+    throw new CommandValidationError(
+      `${label} must be a safe integer in nanometres`,
+    );
+  }
+}
+
+function assertNonEmptyName(name: string, label: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) {
+    throw new CommandValidationError(`${label} cannot be empty`);
+  }
+  return trimmed;
+}
+
+function defaultLabelFor(command: Command): string {
+  switch (command.type) {
+    case "renameProject":
+      return "Rename project";
+    case "setDisplayUnit":
+      return "Change display unit";
+    case "addLevel":
+      return "Add level";
+    case "renameLevel":
+      return "Rename level";
+    case "deleteLevel":
+      return "Delete level";
+    case "addNode":
+      return "Add node";
+    case "moveNode":
+      return "Move node";
+    case "deleteNode":
+      return "Delete node";
+    case "addWall":
+      return "Add wall";
+    case "updateWall":
+      return "Update wall";
+    case "deleteWall":
+      return "Delete wall";
+  }
+}
+
+function mutateDraft(draft: Project, command: Command): void {
+  switch (command.type) {
+    case "renameProject": {
+      draft.name = assertNonEmptyName(command.name, "Project name");
+      return;
+    }
+    case "setDisplayUnit": {
+      draft.displayUnit = command.displayUnit;
+      return;
+    }
+    case "addLevel": {
+      if (draft.levels.some((l) => l.id === command.id)) {
+        throw new CommandValidationError(`Level "${command.id}" already exists`);
+      }
+      if (command.elevation !== undefined) {
+        assertCoordNm(command.elevation, "Level elevation");
+      }
+      if (command.height !== undefined) {
+        assertPositiveIntNm(command.height, "Level height");
+      }
+      const levelOptions = {
+        id: command.id,
+        name: command.name ?? `Level ${draft.levels.length + 1}`,
+        ...(command.elevation !== undefined
+          ? { elevation: command.elevation }
+          : {}),
+        ...(command.height !== undefined ? { height: command.height } : {}),
+      };
+      draft.levels.push(createLevel(levelOptions));
+      return;
+    }
+    case "renameLevel": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      level.name = assertNonEmptyName(command.name, "Level name");
+      return;
+    }
+    case "deleteLevel": {
+      if (draft.levels.length <= 1) {
+        throw new CommandValidationError("Cannot delete the last remaining level");
+      }
+      const index = draft.levels.findIndex((l) => l.id === command.levelId);
+      if (index === -1) {
+        throw new CommandValidationError(`Level "${command.levelId}" not found`);
+      }
+      draft.levels.splice(index, 1);
+      return;
+    }
+    case "addNode": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      if (level.nodes.some((n) => n.id === command.id)) {
+        throw new CommandValidationError(`Node "${command.id}" already exists`);
+      }
+      assertCoordNm(command.x, "Node x");
+      assertCoordNm(command.y, "Node y");
+      level.nodes.push({ id: command.id, x: command.x, y: command.y });
+      return;
+    }
+    case "moveNode": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      const node = level.nodes.find((n) => n.id === command.nodeId);
+      if (!node) {
+        throw new CommandValidationError(`Node "${command.nodeId}" not found`);
+      }
+      assertCoordNm(command.x, "Node x");
+      assertCoordNm(command.y, "Node y");
+      node.x = command.x;
+      node.y = command.y;
+      return;
+    }
+    case "deleteNode": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      const index = level.nodes.findIndex((n) => n.id === command.nodeId);
+      if (index === -1) {
+        throw new CommandValidationError(`Node "${command.nodeId}" not found`);
+      }
+      const removedWallIds = new Set(
+        level.walls
+          .filter(
+            (w) =>
+              w.startNodeId === command.nodeId || w.endNodeId === command.nodeId,
+          )
+          .map((w) => w.id),
+      );
+      if (removedWallIds.size > 0) {
+        level.walls = level.walls.filter((w) => !removedWallIds.has(w.id));
+        level.openings = level.openings.filter(
+          (o) => !removedWallIds.has(o.wallId),
+        );
+      }
+      level.nodes.splice(index, 1);
+      return;
+    }
+    case "addWall": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      if (level.walls.some((w) => w.id === command.id)) {
+        throw new CommandValidationError(`Wall "${command.id}" already exists`);
+      }
+      if (command.startNodeId === command.endNodeId) {
+        throw new CommandValidationError("Wall cannot start and end at the same node");
+      }
+      const start = level.nodes.find((n) => n.id === command.startNodeId);
+      const end = level.nodes.find((n) => n.id === command.endNodeId);
+      if (!start || !end) {
+        throw new CommandValidationError("Wall endpoints must reference existing nodes");
+      }
+      if (start.x === end.x && start.y === end.y) {
+        throw new CommandValidationError("Zero-length walls are not allowed");
+      }
+      const duplicate = level.walls.some(
+        (w) =>
+          (w.startNodeId === command.startNodeId &&
+            w.endNodeId === command.endNodeId) ||
+          (w.startNodeId === command.endNodeId &&
+            w.endNodeId === command.startNodeId),
+      );
+      if (duplicate) {
+        throw new CommandValidationError(
+          "A wall already exists between these two nodes",
+        );
+      }
+      const thickness = command.thickness ?? DEFAULT_WALL_THICKNESS_NM;
+      assertPositiveIntNm(thickness, "Wall thickness");
+      if (command.height !== undefined) {
+        assertPositiveIntNm(command.height, "Wall height");
+      }
+      level.walls.push({
+        id: command.id,
+        startNodeId: command.startNodeId,
+        endNodeId: command.endNodeId,
+        thickness,
+        ...(command.height !== undefined ? { height: command.height } : {}),
+      });
+      return;
+    }
+    case "updateWall": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      const wall = level.walls.find((w) => w.id === command.wallId);
+      if (!wall) {
+        throw new CommandValidationError(`Wall "${command.wallId}" not found`);
+      }
+      if (command.thickness !== undefined) {
+        assertPositiveIntNm(command.thickness, "Wall thickness");
+        wall.thickness = command.thickness;
+      }
+      if (command.height === null) {
+        delete wall.height;
+      } else if (command.height !== undefined) {
+        assertPositiveIntNm(command.height, "Wall height");
+        wall.height = command.height;
+      }
+      return;
+    }
+    case "deleteWall": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      const index = level.walls.findIndex((w) => w.id === command.wallId);
+      if (index === -1) {
+        throw new CommandValidationError(`Wall "${command.wallId}" not found`);
+      }
+      level.walls.splice(index, 1);
+      level.openings = level.openings.filter((o) => o.wallId !== command.wallId);
+      return;
+    }
+  }
+}
+
+/**
+ * Purely applies a single command to a project using Immer patches.
+ * Validation errors return `{ ok: false, error }` without mutating input state.
+ */
+export function applyCommand(
+  project: Project,
+  command: Command,
+  label?: string,
+): CommandResult {
+  try {
+    const [nextState, patches, inversePatches] = produceWithPatches(
+      project,
+      (draft) => {
+        mutateDraft(draft, command);
+      },
+    );
+    return {
+      ok: true,
+      state: nextState,
+      entry: {
+        label: label ?? defaultLabelFor(command),
+        patches,
+        inversePatches,
+      },
+    };
+  } catch (error) {
+    if (error instanceof CommandValidationError) {
+      return { ok: false, error: error.message };
+    }
+    throw error;
+  }
+}
+
+interface ActiveBatch {
+  label: string;
+  baseState: Project;
+  patches: Patch[];
+  inversePatches: Patch[];
+}
+
+export interface CommandHistoryOptions {
+  maxHistory?: number;
+}
+
+/**
+ * Manages immutable project state and patch-based undo/redo history,
+ * including transactional batching so drags collapse into one undo step.
+ */
+export class CommandHistory {
+  private current: Project;
+  private undoStack: HistoryEntry[] = [];
+  private redoStack: HistoryEntry[] = [];
+  private activeBatch: ActiveBatch | null = null;
+  private readonly maxHistory: number;
+
+  constructor(initialState: Project, options?: CommandHistoryOptions) {
+    const maxHistory = options?.maxHistory ?? DEFAULT_MAX_HISTORY;
+    if (!Number.isInteger(maxHistory) || maxHistory <= 0) {
+      throw new RangeError("maxHistory must be a positive integer");
+    }
+    this.current = initialState;
+    this.maxHistory = maxHistory;
+  }
+
+  get state(): Project {
+    return this.current;
+  }
+
+  get canUndo(): boolean {
+    return this.activeBatch === null && this.undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.activeBatch === null && this.redoStack.length > 0;
+  }
+
+  get undoCount(): number {
+    return this.undoStack.length;
+  }
+
+  get redoCount(): number {
+    return this.redoStack.length;
+  }
+
+  get isBatching(): boolean {
+    return this.activeBatch !== null;
+  }
+
+  get undoLabels(): readonly string[] {
+    return this.undoStack.map((e) => e.label);
+  }
+
+  get redoLabels(): readonly string[] {
+    return this.redoStack.map((e) => e.label);
+  }
+
+  execute(command: Command, label?: string): CommandResult {
+    const result = applyCommand(this.current, command, label);
+    if (!result.ok) {
+      return result;
+    }
+
+    this.current = result.state;
+
+    // Ignore no-op commands that produced no actual state change.
+    if (result.entry.patches.length === 0) {
+      return result;
+    }
+
+    if (this.activeBatch) {
+      this.activeBatch.patches.push(...result.entry.patches);
+      // Inverse patches must be applied in reverse execution order.
+      this.activeBatch.inversePatches = [
+        ...result.entry.inversePatches,
+        ...this.activeBatch.inversePatches,
+      ];
+      return result;
+    }
+
+    this.pushUndoEntry(result.entry);
+    this.redoStack = [];
+    return result;
+  }
+
+  beginBatch(label: string): void {
+    if (this.activeBatch) {
+      throw new Error("A command batch is already active");
+    }
+    this.activeBatch = {
+      label,
+      baseState: this.current,
+      patches: [],
+      inversePatches: [],
+    };
+  }
+
+  commitBatch(): boolean {
+    const batch = this.activeBatch;
+    if (!batch) {
+      return false;
+    }
+    this.activeBatch = null;
+    if (batch.patches.length === 0) {
+      return false;
+    }
+    this.pushUndoEntry({
+      label: batch.label,
+      patches: batch.patches,
+      inversePatches: batch.inversePatches,
+    });
+    this.redoStack = [];
+    return true;
+  }
+
+  cancelBatch(): boolean {
+    const batch = this.activeBatch;
+    if (!batch) {
+      return false;
+    }
+    this.activeBatch = null;
+    this.current = batch.baseState;
+    return true;
+  }
+
+  undo(): boolean {
+    if (this.activeBatch) {
+      return false;
+    }
+    const entry = this.undoStack.pop();
+    if (!entry) {
+      return false;
+    }
+    this.current = applyPatches(this.current, entry.inversePatches);
+    this.redoStack.push(entry);
+    return true;
+  }
+
+  redo(): boolean {
+    if (this.activeBatch) {
+      return false;
+    }
+    const entry = this.redoStack.pop();
+    if (!entry) {
+      return false;
+    }
+    this.current = applyPatches(this.current, entry.patches);
+    this.undoStack.push(entry);
+    return true;
+  }
+
+  private pushUndoEntry(entry: HistoryEntry): void {
+    this.undoStack.push(entry);
+    if (this.undoStack.length > this.maxHistory) {
+      this.undoStack.shift();
+    }
+  }
+}

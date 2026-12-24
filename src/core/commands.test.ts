@@ -1,0 +1,509 @@
+import { describe, expect, it } from "vitest";
+import { CommandHistory, applyCommand } from "./commands";
+import { DEFAULT_WALL_THICKNESS_NM, createProject, wallLengthNm } from "./model";
+import { NM_PER_FOOT, NM_PER_INCH, NM_PER_METER } from "./units";
+
+function makeBaseProject() {
+  return createProject({
+    id: "proj-1",
+    name: "Test House",
+    displayUnit: "imperial",
+    initialLevelId: "lvl-1",
+  });
+}
+
+describe("project and level commands", () => {
+  it("renames project and toggles display unit without altering geometry", () => {
+    const history = new CommandHistory(makeBaseProject());
+
+    expect(
+      history.execute({
+        type: "addNode",
+        levelId: "lvl-1",
+        id: "n1",
+        x: 0,
+        y: 0,
+      }).ok,
+    ).toBe(true);
+    expect(
+      history.execute({
+        type: "addNode",
+        levelId: "lvl-1",
+        id: "n2",
+        x: 12 * NM_PER_FOOT,
+        y: 0,
+      }).ok,
+    ).toBe(true);
+    expect(
+      history.execute({
+        type: "addWall",
+        levelId: "lvl-1",
+        id: "w1",
+        startNodeId: "n1",
+        endNodeId: "n2",
+      }).ok,
+    ).toBe(true);
+
+    const nodesBefore = structuredClone(history.state.levels[0]!.nodes);
+    const wallsBefore = structuredClone(history.state.levels[0]!.walls);
+
+    expect(
+      history.execute({ type: "renameProject", name: "  Cabin  " }).ok,
+    ).toBe(true);
+    expect(history.state.name).toBe("Cabin");
+
+    expect(
+      history.execute({ type: "setDisplayUnit", displayUnit: "metric" }).ok,
+    ).toBe(true);
+    expect(history.state.displayUnit).toBe("metric");
+    expect(history.state.levels[0]!.nodes).toEqual(nodesBefore);
+    expect(history.state.levels[0]!.walls).toEqual(wallsBefore);
+
+    expect(history.execute({ type: "renameProject", name: "   " }).ok).toBe(
+      false,
+    );
+  });
+
+  it("adds, renames, and deletes levels while refusing to delete the last one", () => {
+    const history = new CommandHistory(makeBaseProject());
+
+    expect(history.execute({ type: "deleteLevel", levelId: "lvl-1" }).ok).toBe(
+      false,
+    );
+
+    expect(
+      history.execute({
+        type: "addLevel",
+        id: "lvl-2",
+        name: "Second Floor",
+        elevation: 9 * NM_PER_FOOT,
+      }).ok,
+    ).toBe(true);
+    expect(history.state.levels).toHaveLength(2);
+    expect(history.state.levels[1]?.elevation).toBe(9 * NM_PER_FOOT);
+
+    expect(
+      history.execute({
+        type: "renameLevel",
+        levelId: "lvl-2",
+        name: "Upper Floor",
+      }).ok,
+    ).toBe(true);
+    expect(history.state.levels[1]?.name).toBe("Upper Floor");
+
+    expect(history.execute({ type: "deleteLevel", levelId: "lvl-2" }).ok).toBe(
+      true,
+    );
+    expect(history.state.levels).toHaveLength(1);
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels).toHaveLength(2);
+    expect(history.state.levels[1]?.name).toBe("Upper Floor");
+  });
+});
+
+describe("node and wall commands", () => {
+  it("moves connected walls together via shared node IDs", () => {
+    const history = new CommandHistory(makeBaseProject());
+    history.execute({ type: "addNode", levelId: "lvl-1", id: "n1", x: 0, y: 0 });
+    history.execute({
+      type: "addNode",
+      levelId: "lvl-1",
+      id: "n2",
+      x: 3 * NM_PER_FOOT,
+      y: 0,
+    });
+    history.execute({
+      type: "addNode",
+      levelId: "lvl-1",
+      id: "n3",
+      x: 3 * NM_PER_FOOT,
+      y: 4 * NM_PER_FOOT,
+    });
+    history.execute({
+      type: "addWall",
+      levelId: "lvl-1",
+      id: "w1",
+      startNodeId: "n1",
+      endNodeId: "n2",
+    });
+    history.execute({
+      type: "addWall",
+      levelId: "lvl-1",
+      id: "w2",
+      startNodeId: "n2",
+      endNodeId: "n3",
+    });
+
+    // Moving n2 updates the length of both connected walls automatically.
+    history.execute({
+      type: "moveNode",
+      levelId: "lvl-1",
+      nodeId: "n2",
+      x: 4 * NM_PER_FOOT,
+      y: 0,
+    });
+    const level = history.state.levels[0]!;
+    expect(wallLengthNm(level, level.walls[0]!)).toBe(4 * NM_PER_FOOT);
+    expect(wallLengthNm(level, level.walls[1]!)).toBe(
+      Math.round(Math.hypot(NM_PER_FOOT, 4 * NM_PER_FOOT)),
+    );
+  });
+
+  it("rejects zero-length, self-loop, missing-node, and duplicate walls", () => {
+    const history = new CommandHistory(makeBaseProject());
+    history.execute({ type: "addNode", levelId: "lvl-1", id: "n1", x: 0, y: 0 });
+    history.execute({
+      type: "addNode",
+      levelId: "lvl-1",
+      id: "n2",
+      x: 10 * NM_PER_FOOT,
+      y: 0,
+    });
+    history.execute({
+      type: "addNode",
+      levelId: "lvl-1",
+      id: "n3",
+      x: 0,
+      y: 0,
+    });
+
+    // Self-loop
+    expect(
+      history.execute({
+        type: "addWall",
+        levelId: "lvl-1",
+        id: "w-self",
+        startNodeId: "n1",
+        endNodeId: "n1",
+      }).ok,
+    ).toBe(false);
+
+    // Zero-length (distinct nodes at same coordinate)
+    expect(
+      history.execute({
+        type: "addWall",
+        levelId: "lvl-1",
+        id: "w-zero",
+        startNodeId: "n1",
+        endNodeId: "n3",
+      }).ok,
+    ).toBe(false);
+
+    // Missing node
+    expect(
+      history.execute({
+        type: "addWall",
+        levelId: "lvl-1",
+        id: "w-missing",
+        startNodeId: "n1",
+        endNodeId: "n999",
+      }).ok,
+    ).toBe(false);
+
+    // Valid wall
+    expect(
+      history.execute({
+        type: "addWall",
+        levelId: "lvl-1",
+        id: "w1",
+        startNodeId: "n1",
+        endNodeId: "n2",
+      }).ok,
+    ).toBe(true);
+
+    // Duplicate (same order and reversed)
+    expect(
+      history.execute({
+        type: "addWall",
+        levelId: "lvl-1",
+        id: "w-dup",
+        startNodeId: "n1",
+        endNodeId: "n2",
+      }).ok,
+    ).toBe(false);
+    expect(
+      history.execute({
+        type: "addWall",
+        levelId: "lvl-1",
+        id: "w-rev-dup",
+        startNodeId: "n2",
+        endNodeId: "n1",
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("updates and clears wall height and rejects non-positive dimensions", () => {
+    const history = new CommandHistory(makeBaseProject());
+    history.execute({ type: "addNode", levelId: "lvl-1", id: "n1", x: 0, y: 0 });
+    history.execute({
+      type: "addNode",
+      levelId: "lvl-1",
+      id: "n2",
+      x: 4 * NM_PER_METER,
+      y: 0,
+    });
+    history.execute({
+      type: "addWall",
+      levelId: "lvl-1",
+      id: "w1",
+      startNodeId: "n1",
+      endNodeId: "n2",
+    });
+
+    expect(history.state.levels[0]!.walls[0]!.thickness).toBe(
+      DEFAULT_WALL_THICKNESS_NM,
+    );
+    expect(
+      history.execute({
+        type: "updateWall",
+        levelId: "lvl-1",
+        wallId: "w1",
+        thickness: 0,
+      }).ok,
+    ).toBe(false);
+    expect(
+      history.execute({
+        type: "updateWall",
+        levelId: "lvl-1",
+        wallId: "w1",
+        height: -10,
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      history.execute({
+        type: "updateWall",
+        levelId: "lvl-1",
+        wallId: "w1",
+        thickness: 8 * NM_PER_INCH,
+        height: 10 * NM_PER_FOOT,
+      }).ok,
+    ).toBe(true);
+    expect(history.state.levels[0]!.walls[0]).toMatchObject({
+      thickness: 8 * NM_PER_INCH,
+      height: 10 * NM_PER_FOOT,
+    });
+
+    expect(
+      history.execute({
+        type: "updateWall",
+        levelId: "lvl-1",
+        wallId: "w1",
+        height: null,
+      }).ok,
+    ).toBe(true);
+    expect("height" in history.state.levels[0]!.walls[0]!).toBe(false);
+
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels[0]!.walls[0]!.height).toBe(10 * NM_PER_FOOT);
+  });
+
+  it("removes attached openings when deleting a wall or node and restores them on undo", () => {
+    const base = makeBaseProject();
+    base.levels[0]!.nodes.push(
+      { id: "n1", x: 0, y: 0 },
+      { id: "n2", x: 10 * NM_PER_FOOT, y: 0 },
+      { id: "n3", x: 10 * NM_PER_FOOT, y: 10 * NM_PER_FOOT },
+    );
+    base.levels[0]!.walls.push(
+      {
+        id: "w1",
+        startNodeId: "n1",
+        endNodeId: "n2",
+        thickness: DEFAULT_WALL_THICKNESS_NM,
+      },
+      {
+        id: "w2",
+        startNodeId: "n2",
+        endNodeId: "n3",
+        thickness: DEFAULT_WALL_THICKNESS_NM,
+      },
+    );
+    base.levels[0]!.openings.push(
+      {
+        id: "o1",
+        wallId: "w1",
+        type: "door",
+        offset: NM_PER_FOOT,
+        width: 3 * NM_PER_FOOT,
+        height: 7 * NM_PER_FOOT,
+        sill: 0,
+        swing: "in-left",
+      },
+      {
+        id: "o2",
+        wallId: "w2",
+        type: "window",
+        offset: 2 * NM_PER_FOOT,
+        width: 4 * NM_PER_FOOT,
+        height: 4 * NM_PER_FOOT,
+        sill: 3 * NM_PER_FOOT,
+      },
+    );
+
+    const history = new CommandHistory(base);
+    history.execute({ type: "deleteWall", levelId: "lvl-1", wallId: "w1" });
+    expect(history.state.levels[0]!.walls.map((w) => w.id)).toEqual(["w2"]);
+    expect(history.state.levels[0]!.openings.map((o) => o.id)).toEqual(["o2"]);
+
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels[0]!.walls).toHaveLength(2);
+    expect(history.state.levels[0]!.openings).toHaveLength(2);
+
+    history.execute({ type: "deleteNode", levelId: "lvl-1", nodeId: "n2" });
+    expect(history.state.levels[0]!.nodes.map((n) => n.id)).toEqual([
+      "n1",
+      "n3",
+    ]);
+    expect(history.state.levels[0]!.walls).toHaveLength(0);
+    expect(history.state.levels[0]!.openings).toHaveLength(0);
+
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels[0]!.nodes).toHaveLength(3);
+    expect(history.state.levels[0]!.walls).toHaveLength(2);
+    expect(history.state.levels[0]!.openings).toHaveLength(2);
+  });
+});
+
+describe("CommandHistory undo/redo and batching", () => {
+  it("handles empty stacks, redo clearing, and failed commands cleanly", () => {
+    const base = makeBaseProject();
+    const history = new CommandHistory(base);
+
+    expect(history.canUndo).toBe(false);
+    expect(history.canRedo).toBe(false);
+    expect(history.undo()).toBe(false);
+    expect(history.redo()).toBe(false);
+
+    // Pure applyCommand leaves original untouched on error
+    const fail = applyCommand(base, {
+      type: "addNode",
+      levelId: "lvl-1",
+      id: "bad",
+      x: 1.5,
+      y: 0,
+    });
+    expect(fail.ok).toBe(false);
+    expect(base.levels[0]!.nodes).toHaveLength(0);
+
+    history.execute({ type: "renameProject", name: "First" });
+    history.execute({ type: "renameProject", name: "Second" });
+    expect(history.undoCount).toBe(2);
+
+    // Failed command must not change state or undo/redo stacks
+    const beforeFail = history.state;
+    expect(history.execute({ type: "renameProject", name: "" }).ok).toBe(false);
+    expect(history.state).toBe(beforeFail);
+    expect(history.undoCount).toBe(2);
+
+    expect(history.undo()).toBe(true);
+    expect(history.state.name).toBe("First");
+    expect(history.canRedo).toBe(true);
+
+    // New command clears redo stack
+    history.execute({ type: "renameProject", name: "Branch" });
+    expect(history.canRedo).toBe(false);
+    expect(history.redo()).toBe(false);
+
+    // No-op command does not pollute undo history
+    const undoBeforeNoOp = history.undoCount;
+    expect(history.execute({ type: "renameProject", name: "Branch" }).ok).toBe(
+      true,
+    );
+    expect(history.undoCount).toBe(undoBeforeNoOp);
+  });
+
+  it("collapses a 50-step drag into a single undo/redo step", () => {
+    const history = new CommandHistory(makeBaseProject());
+    history.execute({ type: "addNode", levelId: "lvl-1", id: "n1", x: 0, y: 0 });
+    expect(history.undoCount).toBe(1);
+
+    history.beginBatch("Drag node");
+    expect(history.isBatching).toBe(true);
+    expect(history.undo()).toBe(false);
+    expect(history.redo()).toBe(false);
+
+    for (let step = 1; step <= 50; step++) {
+      const res = history.execute({
+        type: "moveNode",
+        levelId: "lvl-1",
+        nodeId: "n1",
+        x: step * NM_PER_INCH,
+        y: step * 2 * NM_PER_INCH,
+      });
+      expect(res.ok).toBe(true);
+    }
+
+    expect(history.commitBatch()).toBe(true);
+    expect(history.isBatching).toBe(false);
+    expect(history.undoCount).toBe(2);
+    expect(history.undoLabels[1]).toBe("Drag node");
+    expect(history.state.levels[0]!.nodes[0]).toEqual({
+      id: "n1",
+      x: 50 * NM_PER_INCH,
+      y: 100 * NM_PER_INCH,
+    });
+
+    // One undo reverts all 50 moves
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels[0]!.nodes[0]).toEqual({ id: "n1", x: 0, y: 0 });
+
+    // One redo reapplies all 50 moves
+    expect(history.redo()).toBe(true);
+    expect(history.state.levels[0]!.nodes[0]).toEqual({
+      id: "n1",
+      x: 50 * NM_PER_INCH,
+      y: 100 * NM_PER_INCH,
+    });
+  });
+
+  it("rolls back cancelled batches without disturbing existing undo/redo stacks", () => {
+    const history = new CommandHistory(makeBaseProject());
+    history.execute({ type: "addNode", levelId: "lvl-1", id: "n1", x: 0, y: 0 });
+    history.execute({ type: "renameProject", name: "Keep Redo" });
+    expect(history.undo()).toBe(true);
+    expect(history.redoCount).toBe(1);
+
+    history.beginBatch("Cancelled drag");
+    history.execute({
+      type: "moveNode",
+      levelId: "lvl-1",
+      nodeId: "n1",
+      x: 5 * NM_PER_FOOT,
+      y: 5 * NM_PER_FOOT,
+    });
+    expect(history.cancelBatch()).toBe(true);
+    expect(history.isBatching).toBe(false);
+    expect(history.state.levels[0]!.nodes[0]).toEqual({ id: "n1", x: 0, y: 0 });
+    expect(history.undoCount).toBe(1);
+    expect(history.redoCount).toBe(1);
+
+    // Empty batch does not push history or clear redo
+    history.beginBatch("Empty");
+    expect(history.commitBatch()).toBe(false);
+    expect(history.redoCount).toBe(1);
+
+    // Nested batch throws
+    history.beginBatch("Outer");
+    expect(() => history.beginBatch("Inner")).toThrow();
+    expect(history.cancelBatch()).toBe(true);
+    expect(history.cancelBatch()).toBe(false);
+    expect(history.commitBatch()).toBe(false);
+  });
+
+  it("caps undo history length at maxHistory", () => {
+    const history = new CommandHistory(makeBaseProject(), { maxHistory: 3 });
+    for (let i = 1; i <= 5; i++) {
+      history.execute({ type: "renameProject", name: `Name ${i}` });
+    }
+    expect(history.undoCount).toBe(3);
+
+    expect(history.undo()).toBe(true);
+    expect(history.state.name).toBe("Name 4");
+    expect(history.undo()).toBe(true);
+    expect(history.state.name).toBe("Name 3");
+    expect(history.undo()).toBe(true);
+    expect(history.state.name).toBe("Name 2");
+    expect(history.undo()).toBe(false);
+  });
+});
