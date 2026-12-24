@@ -1,4 +1,4 @@
-# Blueprint Builder: agent instructions
+# Architect Builder: agent instructions
 
 A local Windows desktop app: draw a floor plan in 2D, see it in 3D. Priorities, in order: correct geometry, ease of use, small size. No bloat.
 

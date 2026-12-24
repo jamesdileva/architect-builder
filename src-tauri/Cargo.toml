@@ -1,0 +1,18 @@
+[package]
+name = "architect-builder"
+version = "0.1.0"
+description = "Local Windows desktop app: draw a floor plan in 2D, see it in 3D."
+authors = ["Architect Builder"]
+edition = "2021"
+
+[lib]
+name = "architect_builder_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
