@@ -10,8 +10,14 @@ import {
   isSafeIntNm,
   type DisplayUnit,
   type Level,
+  type Node,
   type Project,
 } from "./model";
+import {
+  areSegmentsOverlapping,
+  findWallContainingPoint,
+  splitWallOpenings,
+} from "./geometry";
 
 enablePatches();
 
@@ -49,7 +55,39 @@ export type Command =
       /** Pass null to clear custom wall height and revert to the level height. */
       height?: number | null;
     }
-  | { type: "deleteWall"; levelId: string; wallId: string };
+  | { type: "deleteWall"; levelId: string; wallId: string }
+  | {
+      type: "splitWall";
+      levelId: string;
+      wallId: string;
+      newNodeId: string;
+      secondWallId: string;
+      x: number;
+      y: number;
+    }
+  | {
+      type: "placeWall";
+      levelId: string;
+      wallId: string;
+      start: {
+        x: number;
+        y: number;
+        newNodeId: string;
+        existingNodeId?: string;
+        splitWallId?: string;
+        splitSecondWallId?: string;
+      };
+      end: {
+        x: number;
+        y: number;
+        newNodeId: string;
+        existingNodeId?: string;
+        splitWallId?: string;
+        splitSecondWallId?: string;
+      };
+      thickness?: number;
+      height?: number;
+    };
 
 export interface HistoryEntry {
   label: string;
@@ -124,7 +162,164 @@ function defaultLabelFor(command: Command): string {
       return "Update wall";
     case "deleteWall":
       return "Delete wall";
+    case "splitWall":
+      return "Split wall";
+    case "placeWall":
+      return "Draw wall";
   }
+}
+
+function assertNoOverlappingWall(
+  level: Level,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  ignoreWallId?: string,
+): void {
+  const nodeMap = new Map<string, Node>(level.nodes.map((n) => [n.id, n]));
+  for (const wall of level.walls) {
+    if (wall.id === ignoreWallId) {
+      continue;
+    }
+    const start = nodeMap.get(wall.startNodeId);
+    const end = nodeMap.get(wall.endNodeId);
+    if (!start || !end) {
+      continue;
+    }
+    if (areSegmentsOverlapping(ax, ay, bx, by, start.x, start.y, end.x, end.y)) {
+      throw new CommandValidationError("Wall overlaps an existing wall");
+    }
+  }
+}
+
+function splitWallInDraft(
+  level: Level,
+  wallId: string,
+  newNodeId: string,
+  secondWallId: string,
+  x: number,
+  y: number,
+): Node {
+  assertCoordNm(x, "Split x");
+  assertCoordNm(y, "Split y");
+  if (level.nodes.some((n) => n.id === newNodeId)) {
+    throw new CommandValidationError(`Node "${newNodeId}" already exists`);
+  }
+  if (level.walls.some((w) => w.id === secondWallId)) {
+    throw new CommandValidationError(`Wall "${secondWallId}" already exists`);
+  }
+
+  const wallIndex = level.walls.findIndex((w) => w.id === wallId);
+  if (wallIndex === -1) {
+    throw new CommandValidationError(`Wall "${wallId}" not found`);
+  }
+  const wall = level.walls[wallIndex]!;
+  const start = level.nodes.find((n) => n.id === wall.startNodeId);
+  const end = level.nodes.find((n) => n.id === wall.endNodeId);
+  if (!start || !end) {
+    throw new CommandValidationError("Wall endpoints must reference existing nodes");
+  }
+
+  const wallLength = Math.hypot(end.x - start.x, end.y - start.y);
+  if (wallLength === 0) {
+    throw new CommandValidationError("Cannot split a zero-length wall");
+  }
+  const ux = (end.x - start.x) / wallLength;
+  const uy = (end.y - start.y) / wallLength;
+  const perp = Math.abs((x - start.x) * uy - (y - start.y) * ux);
+  if (perp > 1_000) {
+    throw new CommandValidationError("Split point does not lie on the wall");
+  }
+  const proj = (x - start.x) * ux + (y - start.y) * uy;
+  const splitDist = Math.round(proj);
+  if (splitDist <= 0 || splitDist >= Math.round(wallLength)) {
+    throw new CommandValidationError(
+      "Split point must be strictly inside the wall",
+    );
+  }
+
+  const attachedOpenings = level.openings.filter((o) => o.wallId === wallId);
+  const otherOpenings = level.openings.filter((o) => o.wallId !== wallId);
+  const splitResult = splitWallOpenings(attachedOpenings, splitDist);
+  if (!splitResult.ok) {
+    throw new CommandValidationError(splitResult.error);
+  }
+
+  const newNode: Node = { id: newNodeId, x, y };
+  level.nodes.push(newNode);
+
+  const originalEndNodeId = wall.endNodeId;
+  wall.endNodeId = newNodeId;
+
+  level.walls.push({
+    id: secondWallId,
+    startNodeId: newNodeId,
+    endNodeId: originalEndNodeId,
+    thickness: wall.thickness,
+    ...(wall.height !== undefined ? { height: wall.height } : {}),
+  });
+
+  const reassignedSecond = splitResult.secondHalf.map((o) => ({
+    ...o,
+    wallId: secondWallId,
+  }));
+  level.openings = [
+    ...otherOpenings,
+    ...splitResult.firstHalf,
+    ...reassignedSecond,
+  ];
+  return newNode;
+}
+
+function resolveOrCreateEndpoint(
+  level: Level,
+  spec: {
+    x: number;
+    y: number;
+    newNodeId: string;
+    existingNodeId?: string;
+    splitWallId?: string;
+    splitSecondWallId?: string;
+  },
+): Node {
+  assertCoordNm(spec.x, "Node x");
+  assertCoordNm(spec.y, "Node y");
+
+  if (spec.existingNodeId) {
+    const existing = level.nodes.find((n) => n.id === spec.existingNodeId);
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const coincident = level.nodes.find((n) => n.x === spec.x && n.y === spec.y);
+  if (coincident) {
+    return coincident;
+  }
+
+  const hostWall = spec.splitWallId
+    ? level.walls.find((w) => w.id === spec.splitWallId) ?? null
+    : findWallContainingPoint(level, spec.x, spec.y);
+
+  if (hostWall) {
+    const secondId = spec.splitSecondWallId ?? `${spec.newNodeId}-split`;
+    return splitWallInDraft(
+      level,
+      hostWall.id,
+      spec.newNodeId,
+      secondId,
+      spec.x,
+      spec.y,
+    );
+  }
+
+  if (level.nodes.some((n) => n.id === spec.newNodeId)) {
+    throw new CommandValidationError(`Node "${spec.newNodeId}" already exists`);
+  }
+  const node: Node = { id: spec.newNodeId, x: spec.x, y: spec.y };
+  level.nodes.push(node);
+  return node;
 }
 
 function mutateDraft(draft: Project, command: Command): void {
@@ -247,6 +442,7 @@ function mutateDraft(draft: Project, command: Command): void {
           "A wall already exists between these two nodes",
         );
       }
+      assertNoOverlappingWall(level, start.x, start.y, end.x, end.y);
       const thickness = command.thickness ?? DEFAULT_WALL_THICKNESS_NM;
       assertPositiveIntNm(thickness, "Wall thickness");
       if (command.height !== undefined) {
@@ -287,6 +483,65 @@ function mutateDraft(draft: Project, command: Command): void {
       }
       level.walls.splice(index, 1);
       level.openings = level.openings.filter((o) => o.wallId !== command.wallId);
+      return;
+    }
+    case "splitWall": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      splitWallInDraft(
+        level,
+        command.wallId,
+        command.newNodeId,
+        command.secondWallId,
+        command.x,
+        command.y,
+      );
+      return;
+    }
+    case "placeWall": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      if (level.walls.some((w) => w.id === command.wallId)) {
+        throw new CommandValidationError(`Wall "${command.wallId}" already exists`);
+      }
+      if (
+        command.start.x === command.end.x &&
+        command.start.y === command.end.y
+      ) {
+        throw new CommandValidationError("Zero-length walls are not allowed");
+      }
+      const startNode = resolveOrCreateEndpoint(level, command.start);
+      const endNode = resolveOrCreateEndpoint(level, command.end);
+      if (startNode.id === endNode.id) {
+        throw new CommandValidationError("Zero-length walls are not allowed");
+      }
+      const duplicate = level.walls.some(
+        (w) =>
+          (w.startNodeId === startNode.id && w.endNodeId === endNode.id) ||
+          (w.startNodeId === endNode.id && w.endNodeId === startNode.id),
+      );
+      if (duplicate) {
+        throw new CommandValidationError(
+          "A wall already exists between these two nodes",
+        );
+      }
+      assertNoOverlappingWall(
+        level,
+        startNode.x,
+        startNode.y,
+        endNode.x,
+        endNode.y,
+      );
+      const thickness = command.thickness ?? DEFAULT_WALL_THICKNESS_NM;
+      assertPositiveIntNm(thickness, "Wall thickness");
+      if (command.height !== undefined) {
+        assertPositiveIntNm(command.height, "Wall height");
+      }
+      level.walls.push({
+        id: command.wallId,
+        startNodeId: startNode.id,
+        endNodeId: endNode.id,
+        thickness,
+        ...(command.height !== undefined ? { height: command.height } : {}),
+      });
       return;
     }
   }

@@ -50,3 +50,28 @@ export {
   type CommandResult,
   type HistoryEntry,
 } from "./commands";
+
+export {
+  DEFAULT_ANGLE_SNAP_DEG,
+  DEFAULT_COLLINEAR_TOLERANCE_NM,
+  DEFAULT_IMPERIAL_GRID_NM,
+  DEFAULT_METRIC_GRID_NM,
+  DEFAULT_MITRE_LIMIT,
+  DEFAULT_NODE_SNAP_TOLERANCE_NM,
+  DEFAULT_WALL_SNAP_TOLERANCE_NM,
+  areSegmentsOverlapping,
+  computeSnapPoint,
+  computeWallPolygons,
+  defaultGridStepNm,
+  findWallContainingPoint,
+  isPointOnSegmentInterior,
+  pointAtLengthAlongDirection,
+  projectPointOntoSegment,
+  splitWallOpenings,
+  type Point2D,
+  type SegmentProjection,
+  type SnapKind,
+  type SnapOptions,
+  type SnapResult,
+  type WallPolygon,
+} from "./geometry";

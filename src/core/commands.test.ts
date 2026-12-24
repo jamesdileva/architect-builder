@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CommandHistory, applyCommand } from "./commands";
 import { DEFAULT_WALL_THICKNESS_NM, createProject, wallLengthNm } from "./model";
 import { NM_PER_FOOT, NM_PER_INCH, NM_PER_METER } from "./units";
+import { parseLength } from "./units";
 
 function makeBaseProject() {
   return createProject({
@@ -505,5 +506,227 @@ describe("CommandHistory undo/redo and batching", () => {
     expect(history.undo()).toBe(true);
     expect(history.state.name).toBe("Name 2");
     expect(history.undo()).toBe(false);
+  });
+});
+
+describe("Sprint 2 wall overlap, splitting, and atomic placement", () => {
+  it("rejects collinear overlapping walls via addWall", () => {
+    const history = new CommandHistory(makeBaseProject());
+    history.execute({ type: "addNode", levelId: "lvl-1", id: "n1", x: 0, y: 0 });
+    history.execute({
+      type: "addNode",
+      levelId: "lvl-1",
+      id: "n2",
+      x: 10 * NM_PER_FOOT,
+      y: 0,
+    });
+    history.execute({
+      type: "addNode",
+      levelId: "lvl-1",
+      id: "n3",
+      x: 5 * NM_PER_FOOT,
+      y: 0,
+    });
+    history.execute({
+      type: "addNode",
+      levelId: "lvl-1",
+      id: "n4",
+      x: 15 * NM_PER_FOOT,
+      y: 0,
+    });
+    expect(
+      history.execute({
+        type: "addWall",
+        levelId: "lvl-1",
+        id: "w1",
+        startNodeId: "n1",
+        endNodeId: "n2",
+      }).ok,
+    ).toBe(true);
+
+    expect(
+      history.execute({
+        type: "addWall",
+        levelId: "lvl-1",
+        id: "w-overlap",
+        startNodeId: "n3",
+        endNodeId: "n4",
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("splits a wall, reassigns openings, refuses cuts through openings, and undoes cleanly", () => {
+    const base = makeBaseProject();
+    base.levels[0]!.nodes.push(
+      { id: "n1", x: 0, y: 0 },
+      { id: "n2", x: 12 * NM_PER_FOOT, y: 0 },
+    );
+    base.levels[0]!.walls.push({
+      id: "w1",
+      startNodeId: "n1",
+      endNodeId: "n2",
+      thickness: 8 * NM_PER_INCH,
+      height: 10 * NM_PER_FOOT,
+    });
+    base.levels[0]!.openings.push(
+      {
+        id: "door-1",
+        wallId: "w1",
+        type: "door",
+        offset: 1 * NM_PER_FOOT,
+        width: 3 * NM_PER_FOOT,
+        height: 7 * NM_PER_FOOT,
+        sill: 0,
+        swing: "in-left",
+      },
+      {
+        id: "win-1",
+        wallId: "w1",
+        type: "window",
+        offset: 7 * NM_PER_FOOT,
+        width: 3 * NM_PER_FOOT,
+        height: 4 * NM_PER_FOOT,
+        sill: 3 * NM_PER_FOOT,
+      },
+    );
+
+    const history = new CommandHistory(base);
+
+    // Cutting right through door-1 (at 2') must be rejected
+    expect(
+      history.execute({
+        type: "splitWall",
+        levelId: "lvl-1",
+        wallId: "w1",
+        newNodeId: "n-bad",
+        secondWallId: "w-bad",
+        x: 2 * NM_PER_FOOT,
+        y: 0,
+      }).ok,
+    ).toBe(false);
+
+    // Splitting at 5' succeeds and reassigns win-1 to w2 with offset 2'
+    expect(
+      history.execute({
+        type: "splitWall",
+        levelId: "lvl-1",
+        wallId: "w1",
+        newNodeId: "n-mid",
+        secondWallId: "w2",
+        x: 5 * NM_PER_FOOT,
+        y: 0,
+      }).ok,
+    ).toBe(true);
+
+    const level = history.state.levels[0]!;
+    expect(level.walls).toHaveLength(2);
+    expect(level.walls[1]).toMatchObject({
+      id: "w2",
+      startNodeId: "n-mid",
+      endNodeId: "n2",
+      thickness: 8 * NM_PER_INCH,
+      height: 10 * NM_PER_FOOT,
+    });
+    expect(level.openings.find((o) => o.id === "door-1")).toMatchObject({
+      wallId: "w1",
+      offset: 1 * NM_PER_FOOT,
+    });
+    expect(level.openings.find((o) => o.id === "win-1")).toMatchObject({
+      wallId: "w2",
+      offset: 2 * NM_PER_FOOT,
+    });
+
+    // Undo restores single wall and original opening offsets
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels[0]!.walls).toHaveLength(1);
+    expect(history.state.levels[0]!.openings.find((o) => o.id === "win-1")).toMatchObject({
+      wallId: "w1",
+      offset: 7 * NM_PER_FOOT,
+    });
+  });
+
+  it("places a wall branching off mid-wall in one atomic undo step", () => {
+    const history = new CommandHistory(makeBaseProject());
+    history.execute({
+      type: "placeWall",
+      levelId: "lvl-1",
+      wallId: "w1",
+      start: { x: 0, y: 0, newNodeId: "n1" },
+      end: { x: 10 * NM_PER_FOOT, y: 0, newNodeId: "n2" },
+    });
+    expect(history.undoCount).toBe(1);
+
+    // Branch straight up from midpoint (5', 0)
+    const res = history.execute({
+      type: "placeWall",
+      levelId: "lvl-1",
+      wallId: "w-branch",
+      start: {
+        x: 5 * NM_PER_FOOT,
+        y: 0,
+        newNodeId: "n-mid",
+        splitWallId: "w1",
+        splitSecondWallId: "w1b",
+      },
+      end: { x: 5 * NM_PER_FOOT, y: 6 * NM_PER_FOOT, newNodeId: "n3" },
+    });
+    expect(res.ok).toBe(true);
+    expect(history.undoCount).toBe(2);
+    expect(history.state.levels[0]!.walls).toHaveLength(3);
+    expect(history.state.levels[0]!.nodes).toHaveLength(4);
+
+    // Single undo reverts both the split and the branch wall
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels[0]!.walls).toHaveLength(1);
+    expect(history.state.levels[0]!.nodes).toHaveLength(2);
+  });
+
+  it("draws a 12' x 10' room by typing lengths with exact integer nm dimensions", () => {
+    const w = parseLength(`12'`, "imperial");
+    const h = parseLength(`10'`, "imperial");
+    expect(w.ok && h.ok).toBe(true);
+    if (!w.ok || !h.ok) {
+      return;
+    }
+
+    const history = new CommandHistory(makeBaseProject());
+    history.execute({
+      type: "placeWall",
+      levelId: "lvl-1",
+      wallId: "south",
+      start: { x: 0, y: 0, newNodeId: "n1" },
+      end: { x: w.nm, y: 0, newNodeId: "n2" },
+    });
+    history.execute({
+      type: "placeWall",
+      levelId: "lvl-1",
+      wallId: "east",
+      start: { x: w.nm, y: 0, newNodeId: "n2-tmp", existingNodeId: "n2" },
+      end: { x: w.nm, y: h.nm, newNodeId: "n3" },
+    });
+    history.execute({
+      type: "placeWall",
+      levelId: "lvl-1",
+      wallId: "north",
+      start: { x: w.nm, y: h.nm, newNodeId: "n3-tmp", existingNodeId: "n3" },
+      end: { x: 0, y: h.nm, newNodeId: "n4" },
+    });
+    history.execute({
+      type: "placeWall",
+      levelId: "lvl-1",
+      wallId: "west",
+      start: { x: 0, y: h.nm, newNodeId: "n4-tmp", existingNodeId: "n4" },
+      end: { x: 0, y: 0, newNodeId: "n1-tmp", existingNodeId: "n1" },
+    });
+
+    const level = history.state.levels[0]!;
+    expect(level.nodes).toHaveLength(4);
+    expect(level.walls).toHaveLength(4);
+    expect(level.walls.map((wall) => wallLengthNm(level, wall))).toEqual([
+      3_657_600_000,
+      3_048_000_000,
+      3_657_600_000,
+      3_048_000_000,
+    ]);
   });
 });
