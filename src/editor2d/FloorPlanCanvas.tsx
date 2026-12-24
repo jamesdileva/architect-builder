@@ -411,17 +411,46 @@ export function FloorPlanCanvas() {
           ...(snap.kind === "node" && snap.targetId
             ? { nodeId: snap.targetId }
             : {}),
-          ...(snap.kind === "wall" && snap.targetId
+          ...((snap.kind === "wall" || snap.kind === "midpoint") && snap.targetId
             ? { splitWallId: snap.targetId }
             : {}),
         });
         setStatusMessage(null);
+      } else if (typedLength.trim().length > 0) {
+        // Clicking while a length is typed locks the previewed length along the aimed direction.
+        const parsed = parseLength(typedLength, displayUnit);
+        if (!parsed.ok) {
+          setStatusMessage(parsed.error);
+          return;
+        }
+        if (parsed.nm <= 0) {
+          setStatusMessage("Wall length must be greater than zero");
+          return;
+        }
+        const target = pointAtLengthAlongDirection(
+          { x: chainAnchor.x, y: chainAnchor.y },
+          { x: snap.x, y: snap.y },
+          parsed.nm,
+        );
+        if (!target) {
+          setStatusMessage("Move the cursor in a direction before placing a wall");
+          return;
+        }
+        const coincidentNode = level.nodes.find(
+          (n) => n.x === target.x && n.y === target.y,
+        );
+        if (commitWallToTarget(chainAnchor, target, coincidentNode?.id)) {
+          setTypedLength("");
+          lengthInputRef.current?.blur();
+        }
       } else {
         commitWallToTarget(
           chainAnchor,
           { x: snap.x, y: snap.y },
           snap.kind === "node" ? snap.targetId : undefined,
-          snap.kind === "wall" ? snap.targetId : undefined,
+          snap.kind === "wall" || snap.kind === "midpoint"
+            ? snap.targetId
+            : undefined,
         );
       }
       return;
@@ -801,20 +830,36 @@ export function FloorPlanCanvas() {
               const color =
                 currentSnap.kind === "node"
                   ? "#16a34a"
-                  : currentSnap.kind === "wall"
-                    ? "#ea580c"
-                    : currentSnap.kind === "angle"
-                      ? "#7c3aed"
-                      : "#2563eb";
+                  : currentSnap.kind === "midpoint"
+                    ? "#f59e0b"
+                    : currentSnap.kind === "wall"
+                      ? "#ea580c"
+                      : currentSnap.kind === "angle"
+                        ? "#7c3aed"
+                        : "#2563eb";
               return (
                 <Circle
                   x={s.x}
                   y={s.y}
-                  radius={currentSnap.kind === "node" ? 7 : 5}
+                  radius={
+                    currentSnap.kind === "node" ||
+                    currentSnap.kind === "midpoint"
+                      ? 7
+                      : 5
+                  }
                   stroke={color}
                   strokeWidth={2}
-                  {...(currentSnap.kind === "grid" ? { fill: color } : {})}
-                  opacity={currentSnap.kind === "none" ? 0.4 : 1}
+                  {...(currentSnap.kind === "grid" ||
+                  currentSnap.kind === "midpoint"
+                    ? { fill: color }
+                    : {})}
+                  opacity={
+                    currentSnap.kind === "none"
+                      ? 0.4
+                      : currentSnap.kind === "midpoint"
+                        ? 0.85
+                        : 1
+                  }
                 />
               );
             })()

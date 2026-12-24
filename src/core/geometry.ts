@@ -176,7 +176,7 @@ export function findWallContainingPoint(
   return null;
 }
 
-export type SnapKind = "node" | "wall" | "angle" | "grid" | "none";
+export type SnapKind = "node" | "midpoint" | "wall" | "angle" | "grid" | "none";
 
 export interface SnapResult {
   x: number;
@@ -246,8 +246,39 @@ export function computeSnapPoint(
     };
   }
 
-  // 2. Wall snap
+  // 2a. Wall midpoint snap (magnetic catch on exact midpoint before general wall snap)
   const nodeMap = new Map<string, Node>(level.nodes.map((n) => [n.id, n]));
+  let bestMidpoint: { wallId: string; point: Point2D; dist: number } | null = null;
+  for (const wall of level.walls) {
+    if (ignoreWalls?.has(wall.id)) {
+      continue;
+    }
+    const start = nodeMap.get(wall.startNodeId);
+    const end = nodeMap.get(wall.endNodeId);
+    if (!start || !end) {
+      continue;
+    }
+    const midX = Math.round((start.x + end.x) / 2);
+    const midY = Math.round((start.y + end.y) / 2);
+    const dist = Math.hypot(rawX - midX, rawY - midY);
+    if (dist <= nodeTol && (!bestMidpoint || dist < bestMidpoint.dist)) {
+      bestMidpoint = {
+        wallId: wall.id,
+        point: { x: midX, y: midY },
+        dist,
+      };
+    }
+  }
+  if (bestMidpoint) {
+    return {
+      x: bestMidpoint.point.x,
+      y: bestMidpoint.point.y,
+      kind: "midpoint",
+      targetId: bestMidpoint.wallId,
+    };
+  }
+
+  // 2b. Wall snap
   let bestWall: { wallId: string; point: Point2D; dist: number } | null = null;
   for (const wall of level.walls) {
     if (ignoreWalls?.has(wall.id)) {

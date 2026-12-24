@@ -2,12 +2,21 @@ import { create } from "zustand";
 import {
   CommandHistory,
   createProject,
+  deserializeProject,
+  serializeProject,
   type Command,
   type CommandResult,
   type DisplayUnit,
   type Level,
   type Project,
 } from "../core";
+import {
+  AutosaveController,
+  createStorageAdapter,
+  type ProjectSummary,
+  type SaveStatus,
+  type SnapshotSummary,
+} from "../storage";
 import {
   createInitialViewport,
   zoomAroundPoint,
@@ -21,22 +30,30 @@ export type Selection =
   | { kind: "node"; id: string }
   | null;
 
-let nextEntitySeq = 1;
+const LAST_PROJECT_SETTING_KEY = "lastProjectId";
+
+let fallbackSeq = 1;
 export function generateId(prefix: string): string {
-  const id = `${prefix}-${nextEntitySeq}`;
-  nextEntitySeq += 1;
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  const id = `${prefix}-${Date.now().toString(36)}-${fallbackSeq}`;
+  fallbackSeq += 1;
   return id;
 }
 
-const initialProject = createProject({
-  id: "proj-local",
-  name: "Untitled Floor Plan",
-  displayUnit: "imperial",
-  initialLevelId: "lvl-1",
-  initialLevelName: "Level 1",
-});
+function makeFreshProject(name = "Untitled Floor Plan", displayUnit: DisplayUnit = "imperial"): Project {
+  return createProject({
+    id: generateId("proj"),
+    name,
+    displayUnit,
+    initialLevelId: generateId("lvl"),
+    initialLevelName: "Level 1",
+  });
+}
 
-const history = new CommandHistory(initialProject);
+const storage = createStorageAdapter();
+let history = new CommandHistory(makeFreshProject());
 
 export interface EditorState {
   project: Project;
@@ -48,6 +65,10 @@ export interface EditorState {
   canUndo: boolean;
   canRedo: boolean;
   statusMessage: string | null;
+  saveStatus: SaveStatus;
+  saveError: string | null;
+  storageKind: "memory" | "sqlite";
+  storageReady: boolean;
 
   setTool: (tool: EditorTool) => void;
   setSelection: (selection: Selection) => void;
@@ -66,6 +87,18 @@ export interface EditorState {
   commitBatch: () => void;
   cancelBatch: () => void;
   deleteSelection: () => void;
+
+  initializeStorage: () => Promise<void>;
+  saveNow: (createSnapshot?: boolean) => Promise<boolean>;
+  flushAutosave: () => Promise<boolean>;
+  listProjects: () => Promise<ProjectSummary[]>;
+  listSnapshots: () => Promise<SnapshotSummary[]>;
+  createNewProject: (name?: string) => Promise<void>;
+  openProject: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  deleteProjectById: (id: string) => Promise<void>;
+  restoreSnapshot: (snapshotId: number) => Promise<{ ok: true } | { ok: false; error: string }>;
+  importProjectJson: (json: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  exportActiveProjectJson: () => string;
 }
 
 function syncFromHistory() {
@@ -76,106 +109,283 @@ function syncFromHistory() {
   };
 }
 
-export function getActiveLevel(state: Pick<EditorState, "project" | "activeLevelId">): Level {
+export function getActiveLevel(
+  state: Pick<EditorState, "project" | "activeLevelId">,
+): Level {
   return (
     state.project.levels.find((l) => l.id === state.activeLevelId) ??
     state.project.levels[0]!
   );
 }
 
-export const useEditorStore = create<EditorState>((set, get) => ({
-  project: history.state,
-  activeLevelId: initialProject.levels[0]!.id,
-  tool: "wall",
-  selection: null,
-  viewport: createInitialViewport(1200, 720),
-  snapEnabled: true,
-  canUndo: false,
-  canRedo: false,
-  statusMessage: null,
+let autosave: AutosaveController | null = null;
+let initialized = false;
 
-  setTool: (tool) => set({ tool, statusMessage: null }),
-  setSelection: (selection) => set({ selection }),
-  setViewport: (viewport) => set({ viewport }),
-  panBy: (dx, dy) =>
-    set((s) => ({
-      viewport: {
-        ...s.viewport,
-        panX: s.viewport.panX + dx,
-        panY: s.viewport.panY + dy,
-      },
-    })),
-  zoomAt: (anchorX, anchorY, factor) =>
-    set((s) => ({
-      viewport: zoomAroundPoint(s.viewport, anchorX, anchorY, factor),
-    })),
-  resetView: (width, height) =>
-    set({ viewport: createInitialViewport(width, height) }),
-  toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
-  setDisplayUnit: (unit) => {
-    get().execute({ type: "setDisplayUnit", displayUnit: unit });
-  },
-  setStatusMessage: (statusMessage) => set({ statusMessage }),
+function replaceActiveProject(
+  nextProject: Project,
+  set: (partial: Partial<EditorState>) => void,
+) {
+  history = new CommandHistory(nextProject);
+  set({
+    project: history.state,
+    activeLevelId: nextProject.levels[0]!.id,
+    selection: null,
+    canUndo: false,
+    canRedo: false,
+    statusMessage: null,
+  });
+}
 
-  execute: (command, label) => {
-    const result = history.execute(command, label);
-    if (result.ok) {
-      set({ ...syncFromHistory(), statusMessage: null });
-    } else {
-      set({ statusMessage: result.error });
-    }
-    return result;
-  },
+export const useEditorStore = create<EditorState>((set, get) => {
+  autosave = new AutosaveController(storage, {
+    onStatusChange: (status, error) => {
+      set({ saveStatus: status, saveError: error ?? null });
+    },
+  });
 
-  undo: () => {
-    if (history.undo()) {
-      set({ ...syncFromHistory(), selection: null, statusMessage: null });
-    }
-  },
+  return {
+    project: history.state,
+    activeLevelId: history.state.levels[0]!.id,
+    tool: "wall",
+    selection: null,
+    viewport: createInitialViewport(1200, 720),
+    snapEnabled: true,
+    canUndo: false,
+    canRedo: false,
+    statusMessage: null,
+    saveStatus: "idle",
+    saveError: null,
+    storageKind: storage.kind,
+    storageReady: false,
 
-  redo: () => {
-    if (history.redo()) {
-      set({ ...syncFromHistory(), selection: null, statusMessage: null });
-    }
-  },
+    setTool: (tool) => set({ tool, statusMessage: null }),
+    setSelection: (selection) => set({ selection }),
+    setViewport: (viewport) => set({ viewport }),
+    panBy: (dx, dy) =>
+      set((s) => ({
+        viewport: {
+          ...s.viewport,
+          panX: s.viewport.panX + dx,
+          panY: s.viewport.panY + dy,
+        },
+      })),
+    zoomAt: (anchorX, anchorY, factor) =>
+      set((s) => ({
+        viewport: zoomAroundPoint(s.viewport, anchorX, anchorY, factor),
+      })),
+    resetView: (width, height) =>
+      set({ viewport: createInitialViewport(width, height) }),
+    toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
+    setDisplayUnit: (unit) => {
+      get().execute({ type: "setDisplayUnit", displayUnit: unit });
+    },
+    setStatusMessage: (statusMessage) => set({ statusMessage }),
 
-  beginBatch: (label) => {
-    if (!history.isBatching) {
-      history.beginBatch(label);
-    }
-  },
+    execute: (command, label) => {
+      const result = history.execute(command, label);
+      if (result.ok) {
+        set({ ...syncFromHistory(), statusMessage: null });
+        if (!history.isBatching) {
+          autosave?.schedule(history.state);
+        }
+      } else {
+        set({ statusMessage: result.error });
+      }
+      return result;
+    },
 
-  commitBatch: () => {
-    if (history.commitBatch()) {
-      set(syncFromHistory());
-    }
-  },
+    undo: () => {
+      if (history.undo()) {
+        set({ ...syncFromHistory(), selection: null, statusMessage: null });
+        autosave?.schedule(history.state);
+      }
+    },
 
-  cancelBatch: () => {
-    if (history.cancelBatch()) {
-      set({ ...syncFromHistory(), statusMessage: null });
-    }
-  },
+    redo: () => {
+      if (history.redo()) {
+        set({ ...syncFromHistory(), selection: null, statusMessage: null });
+        autosave?.schedule(history.state);
+      }
+    },
 
-  deleteSelection: () => {
-    const { selection, activeLevelId, execute } = get();
-    if (!selection) {
-      return;
-    }
-    const result =
-      selection.kind === "wall"
-        ? execute({
-            type: "deleteWall",
-            levelId: activeLevelId,
-            wallId: selection.id,
-          })
-        : execute({
-            type: "deleteNode",
-            levelId: activeLevelId,
-            nodeId: selection.id,
-          });
-    if (result.ok) {
-      set({ selection: null });
-    }
-  },
-}));
+    beginBatch: (label) => {
+      if (!history.isBatching) {
+        history.beginBatch(label);
+      }
+    },
+
+    commitBatch: () => {
+      if (history.commitBatch()) {
+        set(syncFromHistory());
+        autosave?.schedule(history.state);
+      }
+    },
+
+    cancelBatch: () => {
+      if (history.cancelBatch()) {
+        set({ ...syncFromHistory(), statusMessage: null });
+      }
+    },
+
+    deleteSelection: () => {
+      const { selection, activeLevelId, execute } = get();
+      if (!selection) {
+        return;
+      }
+      const result =
+        selection.kind === "wall"
+          ? execute({
+              type: "deleteWall",
+              levelId: activeLevelId,
+              wallId: selection.id,
+            })
+          : execute({
+              type: "deleteNode",
+              levelId: activeLevelId,
+              nodeId: selection.id,
+            });
+      if (result.ok) {
+        set({ selection: null });
+      }
+    },
+
+    initializeStorage: async () => {
+      if (initialized) {
+        return;
+      }
+      initialized = true;
+      try {
+        const lastId = await storage.getSetting(LAST_PROJECT_SETTING_KEY);
+        if (lastId) {
+          const loaded = await storage.loadProject(lastId);
+          if (loaded) {
+            replaceActiveProject(loaded, set);
+            set({ storageReady: true, saveStatus: "saved", saveError: null });
+            return;
+          }
+        }
+        const projects = await storage.listProjects();
+        if (projects.length > 0) {
+          const first = await storage.loadProject(projects[0]!.id);
+          if (first) {
+            replaceActiveProject(first, set);
+            await storage.setSetting(LAST_PROJECT_SETTING_KEY, first.id);
+            set({ storageReady: true, saveStatus: "saved", saveError: null });
+            return;
+          }
+        }
+        await storage.saveProject(history.state, { createSnapshot: true });
+        await storage.setSetting(LAST_PROJECT_SETTING_KEY, history.state.id);
+        set({ storageReady: true, saveStatus: "saved", saveError: null });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Failed to initialize storage";
+        set({ storageReady: true, saveStatus: "error", saveError: message });
+      }
+    },
+
+    saveNow: async (createSnapshot = true) => {
+      if (!autosave) {
+        return false;
+      }
+      const ok = await autosave.saveNow(history.state, { createSnapshot });
+      if (ok) {
+        await storage.setSetting(LAST_PROJECT_SETTING_KEY, history.state.id);
+      }
+      return ok;
+    },
+
+    flushAutosave: async () => {
+      if (!autosave) {
+        return true;
+      }
+      return autosave.flush();
+    },
+
+    listProjects: () => storage.listProjects(),
+
+    listSnapshots: () => storage.listSnapshots(history.state.id),
+
+    createNewProject: async (name) => {
+      await get().flushAutosave();
+      const unit = get().project.displayUnit;
+      const fresh = makeFreshProject(name?.trim() || "Untitled Floor Plan", unit);
+      replaceActiveProject(fresh, set);
+      await autosave?.saveNow(fresh, { createSnapshot: true });
+      await storage.setSetting(LAST_PROJECT_SETTING_KEY, fresh.id);
+    },
+
+    openProject: async (id) => {
+      await get().flushAutosave();
+      try {
+        const loaded = await storage.loadProject(id);
+        if (!loaded) {
+          return { ok: false, error: "Project not found" };
+        }
+        replaceActiveProject(loaded, set);
+        await storage.setSetting(LAST_PROJECT_SETTING_KEY, loaded.id);
+        set({ saveStatus: "saved", saveError: null });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to open project",
+        };
+      }
+    },
+
+    deleteProjectById: async (id) => {
+      const wasActive = id === history.state.id;
+      await storage.deleteProject(id);
+      if (wasActive) {
+        const remaining = await storage.listProjects();
+        if (remaining.length > 0) {
+          const loaded = await storage.loadProject(remaining[0]!.id);
+          if (loaded) {
+            replaceActiveProject(loaded, set);
+            await storage.setSetting(LAST_PROJECT_SETTING_KEY, loaded.id);
+            set({ saveStatus: "saved", saveError: null });
+            return;
+          }
+        }
+        const fresh = makeFreshProject("Untitled Floor Plan", get().project.displayUnit);
+        replaceActiveProject(fresh, set);
+        await autosave?.saveNow(fresh, { createSnapshot: true });
+        await storage.setSetting(LAST_PROJECT_SETTING_KEY, fresh.id);
+      }
+    },
+
+    restoreSnapshot: async (snapshotId) => {
+      try {
+        const loaded = await storage.loadSnapshot(snapshotId);
+        if (!loaded) {
+          return { ok: false, error: "Snapshot not found" };
+        }
+        replaceActiveProject(loaded, set);
+        await autosave?.saveNow(loaded, { createSnapshot: false });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to restore snapshot",
+        };
+      }
+    },
+
+    importProjectJson: async (json) => {
+      const parsed = deserializeProject(json);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+      await get().flushAutosave();
+      // Give imported project a fresh ID if one already exists with the same ID?
+      // Keep the validated ID so re-importing a backup updates cleanly.
+      replaceActiveProject(parsed.value, set);
+      await autosave?.saveNow(parsed.value, { createSnapshot: true });
+      await storage.setSetting(LAST_PROJECT_SETTING_KEY, parsed.value.id);
+      return { ok: true };
+    },
+
+    exportActiveProjectJson: () => serializeProject(history.state, true),
+  };
+});

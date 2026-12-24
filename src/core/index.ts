@@ -75,3 +75,11 @@ export {
   type SnapResult,
   type WallPolygon,
 } from "./geometry";
+
+export {
+  deserializeProject,
+  migrateAndValidateProject,
+  serializeProject,
+  validateProject,
+  type ValidationResult,
+} from "./serialization";

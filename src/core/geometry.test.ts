@@ -107,14 +107,27 @@ describe("computeSnapPoint priority order", () => {
     });
     expect(nodeSnap).toEqual({ x: 0, y: 0, kind: "node", targetId: "n1" });
 
-    // 2. Wall beats angle and grid
-    const wallSnap = computeSnapPoint(5 * NM_PER_FOOT, 2 * inch, level, {
+    // 2a. Wall midpoint snap catches exact midpoint before general wall snap
+    const midSnap = computeSnapPoint(5 * NM_PER_FOOT + 2 * inch, 2 * inch, level, {
       anchor: { x: 5 * NM_PER_FOOT, y: 5 * NM_PER_FOOT },
+      nodeToleranceNm: 6 * inch,
+      wallToleranceNm: 6 * inch,
+    });
+    expect(midSnap).toEqual({
+      x: 5 * NM_PER_FOOT,
+      y: 0,
+      kind: "midpoint",
+      targetId: "w1",
+    });
+
+    // 2b. Wall snap away from midpoint beats angle and grid
+    const wallSnap = computeSnapPoint(3 * NM_PER_FOOT, 2 * inch, level, {
+      anchor: { x: 3 * NM_PER_FOOT, y: 5 * NM_PER_FOOT },
       nodeToleranceNm: 4 * inch,
       wallToleranceNm: 4 * inch,
     });
     expect(wallSnap).toEqual({
-      x: 5 * NM_PER_FOOT,
+      x: 3 * NM_PER_FOOT,
       y: 0,
       kind: "wall",
       targetId: "w1",

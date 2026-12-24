@@ -1,8 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { FloorPlanCanvas } from "../editor2d/FloorPlanCanvas";
+import { ProjectDialog } from "./ProjectDialog";
 import { useEditorStore } from "./store";
 
 export function App() {
+  const [projectsOpen, setProjectsOpen] = useState(false);
+
   const project = useEditorStore((s) => s.project);
   const tool = useEditorStore((s) => s.tool);
   const selection = useEditorStore((s) => s.selection);
@@ -10,6 +13,8 @@ export function App() {
   const canUndo = useEditorStore((s) => s.canUndo);
   const canRedo = useEditorStore((s) => s.canRedo);
   const statusMessage = useEditorStore((s) => s.statusMessage);
+  const saveStatus = useEditorStore((s) => s.saveStatus);
+  const saveError = useEditorStore((s) => s.saveError);
 
   const setTool = useEditorStore((s) => s.setTool);
   const toggleSnap = useEditorStore((s) => s.toggleSnap);
@@ -18,6 +23,28 @@ export function App() {
   const redo = useEditorStore((s) => s.redo);
   const deleteSelection = useEditorStore((s) => s.deleteSelection);
   const resetView = useEditorStore((s) => s.resetView);
+  const initializeStorage = useEditorStore((s) => s.initializeStorage);
+  const saveNow = useEditorStore((s) => s.saveNow);
+  const flushAutosave = useEditorStore((s) => s.flushAutosave);
+
+  useEffect(() => {
+    void initializeStorage();
+
+    const onBeforeUnload = () => {
+      void flushAutosave();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        void flushAutosave();
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [initializeStorage, flushAutosave]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -27,6 +54,16 @@ export function App() {
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void saveNow(true);
+        return;
+      }
+
+      if (projectsOpen) {
+        return;
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -62,14 +99,36 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setTool, undo, redo, deleteSelection]);
+  }, [setTool, undo, redo, deleteSelection, saveNow, projectsOpen]);
 
   const displayUnit = project.displayUnit;
+  const saveLabel =
+    saveStatus === "saving"
+      ? "Saving…"
+      : saveStatus === "error"
+        ? "Save error"
+        : saveStatus === "saved"
+          ? "Saved"
+          : "";
 
   return (
     <div className="app-shell">
       <header className="app-header">
         <span className="app-title">Architect Builder</span>
+
+        <div className="toolbar-group" role="group" aria-label="Project">
+          <button
+            type="button"
+            className="tool-btn"
+            onClick={() => setProjectsOpen(true)}
+            title="Manage projects, snapshots, and JSON import/export"
+          >
+            Projects
+          </button>
+          <span className="project-name" title={project.name}>
+            {project.name}
+          </span>
+        </div>
 
         <div className="toolbar-group" role="group" aria-label="Tools">
           <button
@@ -157,12 +216,24 @@ export function App() {
           </button>
         </div>
 
-        <span
-          className="centreline-badge"
-          title="All wall lengths are measured centreline-to-centreline. Not a construction, structural, or permit tool."
-        >
-          Centreline dims
-        </span>
+        <div className="header-right">
+          {saveLabel && (
+            <span
+              className={
+                saveStatus === "error" ? "save-pill error" : "save-pill"
+              }
+              title={saveError ?? "Autosave enabled (Ctrl+S saves a snapshot)"}
+            >
+              {saveLabel}
+            </span>
+          )}
+          <span
+            className="centreline-badge"
+            title="All wall lengths are measured centreline-to-centreline. Not a construction, structural, or permit tool."
+          >
+            Centreline dims
+          </span>
+        </div>
 
         {statusMessage && (
           <span className="status-error" role="status">
@@ -174,6 +245,8 @@ export function App() {
       <main className="app-canvas" aria-label="Floor plan canvas">
         <FloorPlanCanvas />
       </main>
+
+      {projectsOpen && <ProjectDialog onClose={() => setProjectsOpen(false)} />}
     </div>
   );
 }
