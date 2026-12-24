@@ -9,14 +9,18 @@ import {
   createLevel,
   isSafeIntNm,
   type DisplayUnit,
+  type DoorSwing,
   type Level,
   type Node,
+  type OpeningType,
   type Project,
 } from "./model";
 import {
+  DEFAULT_DOOR_SWING,
   areSegmentsOverlapping,
   findWallContainingPoint,
   splitWallOpenings,
+  validateOpeningFit,
 } from "./geometry";
 
 enablePatches();
@@ -87,7 +91,30 @@ export type Command =
       };
       thickness?: number;
       height?: number;
-    };
+    }
+  | {
+      type: "addOpening";
+      levelId: string;
+      id: string;
+      wallId: string;
+      openingType: OpeningType;
+      offset: number;
+      width: number;
+      height: number;
+      sill: number;
+      swing?: DoorSwing;
+    }
+  | {
+      type: "updateOpening";
+      levelId: string;
+      openingId: string;
+      offset?: number;
+      width?: number;
+      height?: number;
+      sill?: number;
+      swing?: DoorSwing;
+    }
+  | { type: "deleteOpening"; levelId: string; openingId: string };
 
 export interface HistoryEntry {
   label: string;
@@ -166,6 +193,12 @@ function defaultLabelFor(command: Command): string {
       return "Split wall";
     case "placeWall":
       return "Draw wall";
+    case "addOpening":
+      return command.openingType === "door" ? "Add door" : "Add window";
+    case "updateOpening":
+      return "Update opening";
+    case "deleteOpening":
+      return "Delete opening";
   }
 }
 
@@ -387,8 +420,28 @@ function mutateDraft(draft: Project, command: Command): void {
       }
       assertCoordNm(command.x, "Node x");
       assertCoordNm(command.y, "Node y");
+      const prevX = node.x;
+      const prevY = node.y;
       node.x = command.x;
       node.y = command.y;
+
+      // Ensure existing openings still fit on every wall connected to this node.
+      for (const wall of level.walls) {
+        if (wall.startNodeId !== node.id && wall.endNodeId !== node.id) {
+          continue;
+        }
+        const attached = level.openings.filter((o) => o.wallId === wall.id);
+        for (const opening of attached) {
+          const fit = validateOpeningFit(level, wall, opening, opening.id);
+          if (!fit.ok) {
+            node.x = prevX;
+            node.y = prevY;
+            throw new CommandValidationError(
+              `Cannot move corner: ${fit.error.toLowerCase()}`,
+            );
+          }
+        }
+      }
       return;
     }
     case "deleteNode": {
@@ -471,7 +524,24 @@ function mutateDraft(draft: Project, command: Command): void {
         delete wall.height;
       } else if (command.height !== undefined) {
         assertPositiveIntNm(command.height, "Wall height");
+        const prevHeight = wall.height;
         wall.height = command.height;
+        for (const opening of level.openings) {
+          if (opening.wallId !== wall.id) {
+            continue;
+          }
+          const fit = validateOpeningFit(level, wall, opening, opening.id);
+          if (!fit.ok) {
+            if (prevHeight === undefined) {
+              delete wall.height;
+            } else {
+              wall.height = prevHeight;
+            }
+            throw new CommandValidationError(
+              `Cannot change wall height: ${fit.error.toLowerCase()}`,
+            );
+          }
+        }
       }
       return;
     }
@@ -542,6 +612,88 @@ function mutateDraft(draft: Project, command: Command): void {
         thickness,
         ...(command.height !== undefined ? { height: command.height } : {}),
       });
+      return;
+    }
+    case "addOpening": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      if (level.openings.some((o) => o.id === command.id)) {
+        throw new CommandValidationError(`Opening "${command.id}" already exists`);
+      }
+      const wall = level.walls.find((w) => w.id === command.wallId);
+      if (!wall) {
+        throw new CommandValidationError(`Wall "${command.wallId}" not found`);
+      }
+      const fit = validateOpeningFit(level, wall, {
+        offset: command.offset,
+        width: command.width,
+        height: command.height,
+        sill: command.sill,
+      });
+      if (!fit.ok) {
+        throw new CommandValidationError(fit.error);
+      }
+      level.openings.push({
+        id: command.id,
+        wallId: command.wallId,
+        type: command.openingType,
+        offset: command.offset,
+        width: command.width,
+        height: command.height,
+        sill: command.sill,
+        ...(command.openingType === "door"
+          ? { swing: command.swing ?? DEFAULT_DOOR_SWING }
+          : {}),
+      });
+      return;
+    }
+    case "updateOpening": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      const opening = level.openings.find((o) => o.id === command.openingId);
+      if (!opening) {
+        throw new CommandValidationError(
+          `Opening "${command.openingId}" not found`,
+        );
+      }
+      const wall = level.walls.find((w) => w.id === opening.wallId);
+      if (!wall) {
+        throw new CommandValidationError(`Wall "${opening.wallId}" not found`);
+      }
+      const nextOffset = command.offset ?? opening.offset;
+      const nextWidth = command.width ?? opening.width;
+      const nextHeight = command.height ?? opening.height;
+      const nextSill = command.sill ?? opening.sill;
+      const fit = validateOpeningFit(
+        level,
+        wall,
+        {
+          offset: nextOffset,
+          width: nextWidth,
+          height: nextHeight,
+          sill: nextSill,
+        },
+        opening.id,
+      );
+      if (!fit.ok) {
+        throw new CommandValidationError(fit.error);
+      }
+      opening.offset = nextOffset;
+      opening.width = nextWidth;
+      opening.height = nextHeight;
+      opening.sill = nextSill;
+      if (command.swing !== undefined && opening.type === "door") {
+        opening.swing = command.swing;
+      }
+      return;
+    }
+    case "deleteOpening": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      const index = level.openings.findIndex((o) => o.id === command.openingId);
+      if (index === -1) {
+        throw new CommandValidationError(
+          `Opening "${command.openingId}" not found`,
+        );
+      }
+      level.openings.splice(index, 1);
       return;
     }
   }

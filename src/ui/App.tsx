@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { FloorPlanCanvas } from "../editor2d/FloorPlanCanvas";
+import { OpeningInspector } from "./OpeningInspector";
 import { ProjectDialog } from "./ProjectDialog";
 import { useEditorStore } from "./store";
 
@@ -89,6 +90,10 @@ export function App() {
         setTool("select");
       } else if (key === "w") {
         setTool("wall");
+      } else if (key === "d") {
+        setTool("door");
+      } else if (key === "i") {
+        setTool("window");
       } else if (key === "h") {
         setTool("pan");
       } else if (e.key === "Delete" || e.key === "Backspace") {
@@ -146,6 +151,22 @@ export function App() {
             title="Draw walls (W)"
           >
             Wall
+          </button>
+          <button
+            type="button"
+            className={tool === "door" ? "tool-btn active" : "tool-btn"}
+            onClick={() => setTool("door")}
+            title="Place door (D)"
+          >
+            Door
+          </button>
+          <button
+            type="button"
+            className={tool === "window" ? "tool-btn active" : "tool-btn"}
+            onClick={() => setTool("window")}
+            title="Place window (I)"
+          >
+            Window
           </button>
           <button
             type="button"
@@ -244,6 +265,7 @@ export function App() {
 
       <main className="app-canvas" aria-label="Floor plan canvas">
         <FloorPlanCanvas />
+        <OpeningInspector />
       </main>
 
       {projectsOpen && <ProjectDialog onClose={() => setProjectsOpen(false)} />}

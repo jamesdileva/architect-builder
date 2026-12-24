@@ -400,3 +400,76 @@ body,
   color: #64748b;
   padding: 8px 4px;
 }
+
+.opening-inspector {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 224px;
+  padding: 10px 12px;
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.inspector-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.inspector-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: #475569;
+}
+
+.inspector-field input {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  font-size: 12px;
+  font-family: inherit;
+  color: #0f172a;
+}
+
+.inspector-field input:focus {
+  outline: 2px solid #93c5fd;
+  border-color: #2563eb;
+}
+
+.inspector-swing {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.swing-label {
+  font-size: 11px;
+  color: #475569;
+}
+
+.swing-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.swing-buttons .tool-btn {
+  flex: 1;
+}

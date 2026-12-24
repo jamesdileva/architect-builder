@@ -1,19 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Circle, Group, Layer, Line, Rect, Stage, Text } from "react-konva";
+import { Arc, Circle, Group, Layer, Line, Rect, Stage, Text } from "react-konva";
 import type Konva from "konva";
 import {
+  DEFAULT_DOOR_HEIGHT_NM,
+  DEFAULT_DOOR_SILL_NM,
+  DEFAULT_DOOR_SWING,
+  DEFAULT_DOOR_WIDTH_NM,
+  DEFAULT_WINDOW_HEIGHT_NM,
+  DEFAULT_WINDOW_SILL_NM,
+  DEFAULT_WINDOW_WIDTH_NM,
+  NM_PER_CM,
   NM_PER_FOOT,
+  NM_PER_INCH,
   NM_PER_METER,
   computeSnapPoint,
   computeWallPolygons,
   defaultGridStepNm,
   formatLength,
+  openingWorldGeometry,
   parseLength,
   pointAtLengthAlongDirection,
+  projectPointOntoSegment,
+  validateOpeningFit,
   wallLengthNm,
   type Node,
+  type Opening,
+  type OpeningType,
   type Point2D,
   type SnapResult,
+  type Wall,
 } from "../core";
 import { screenToWorld, worldToScreen } from "./viewport";
 import { generateId, getActiveLevel, useEditorStore } from "../ui/store";
@@ -22,6 +37,23 @@ interface DragState {
   nodeId: string;
   ignoreNodeIds: Set<string>;
   ignoreWallIds: Set<string>;
+}
+
+interface OpeningDragState {
+  openingId: string;
+  wallId: string;
+  grabDeltaNm: number;
+}
+
+interface OpeningPreview {
+  wall: Wall;
+  type: OpeningType;
+  offset: number;
+  width: number;
+  height: number;
+  sill: number;
+  fits: boolean;
+  error?: string;
 }
 
 interface WallChainAnchor {
@@ -55,6 +87,8 @@ export function FloorPlanCanvas() {
   const [chainAnchor, setChainAnchor] = useState<WallChainAnchor | null>(null);
   const [typedLength, setTypedLength] = useState("");
   const [dragState, setDragState] = useState<DragState | null>(null);
+  const [openingDragState, setOpeningDragState] =
+    useState<OpeningDragState | null>(null);
   const [liveSnap, setLiveSnap] = useState<SnapResult | null>(null);
 
   const project = useEditorStore((s) => s.project);
@@ -151,6 +185,11 @@ export function FloorPlanCanvas() {
           setDragState(null);
           return;
         }
+        if (openingDragState) {
+          cancelBatch();
+          setOpeningDragState(null);
+          return;
+        }
         if (typedLength.length > 0) {
           setTypedLength("");
           lengthInputRef.current?.blur();
@@ -208,6 +247,7 @@ export function FloorPlanCanvas() {
     chainAnchor,
     typedLength,
     dragState,
+    openingDragState,
     cancelBatch,
     setSelection,
   ]);
@@ -380,6 +420,89 @@ export function FloorPlanCanvas() {
     zoomAt(pointer.x, pointer.y, factor);
   };
 
+  const computeOpeningSnapStep = () =>
+    displayUnit === "imperial" ? NM_PER_INCH : 5 * NM_PER_CM;
+
+  const findNearestWallForWorld = (worldPt: Point2D, maxDistPx = 22) => {
+    const maxDistNm = maxDistPx / viewport.pxPerNm;
+    let best: { wall: Wall; dist: number; wallDistNm: number } | null = null;
+    for (const wall of level.walls) {
+      const start = nodeMap.get(wall.startNodeId);
+      const end = nodeMap.get(wall.endNodeId);
+      if (!start || !end) {
+        continue;
+      }
+      const len = Math.hypot(end.x - start.x, end.y - start.y);
+      if (len === 0) {
+        continue;
+      }
+      const proj = projectPointOntoSegment(
+        worldPt.x,
+        worldPt.y,
+        start.x,
+        start.y,
+        end.x,
+        end.y,
+      );
+      if (proj.distance <= maxDistNm && (!best || proj.distance < best.dist)) {
+        best = { wall, dist: proj.distance, wallDistNm: proj.t * len };
+      }
+    }
+    return best;
+  };
+
+  // Live preview when hovering walls with the Door or Window tool.
+  const openingPreview = useMemo<OpeningPreview | null>(() => {
+    if ((tool !== "door" && tool !== "window") || !cursorScreen) {
+      return null;
+    }
+    const world = screenToWorld(cursorScreen, viewport);
+    const hit = findNearestWallForWorld(world);
+    if (!hit) {
+      return null;
+    }
+    const wallLen = wallLengthNm(level, hit.wall);
+    if (wallLen === null) {
+      return null;
+    }
+    const width =
+      tool === "door" ? DEFAULT_DOOR_WIDTH_NM : DEFAULT_WINDOW_WIDTH_NM;
+    const height =
+      tool === "door" ? DEFAULT_DOOR_HEIGHT_NM : DEFAULT_WINDOW_HEIGHT_NM;
+    const sill =
+      tool === "door" ? DEFAULT_DOOR_SILL_NM : DEFAULT_WINDOW_SILL_NM;
+
+    const rawOffset = hit.wallDistNm - width / 2;
+    const step = computeOpeningSnapStep();
+    let offset =
+      !snapEnabled || altPressed
+        ? Math.round(rawOffset)
+        : Math.round(rawOffset / step) * step;
+    if (wallLen >= width) {
+      offset = Math.max(0, Math.min(wallLen - width, offset));
+    } else {
+      offset = 0;
+    }
+
+    const fit = validateOpeningFit(level, hit.wall, {
+      offset,
+      width,
+      height,
+      sill,
+    });
+    return {
+      wall: hit.wall,
+      type: tool,
+      offset,
+      width,
+      height,
+      sill,
+      fits: fit.ok,
+      ...(fit.ok ? {} : { error: fit.error }),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tool, cursorScreen, viewport, level, nodeMap, snapEnabled, altPressed, displayUnit]);
+
   const handleMouseDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
     const stage = e.target.getStage();
     const pointer = stage?.getPointerPosition();
@@ -396,6 +519,36 @@ export function FloorPlanCanvas() {
     }
 
     if (e.evt.button !== 0) {
+      return;
+    }
+
+    if (tool === "door" || tool === "window") {
+      if (!openingPreview) {
+        setStatusMessage(`Hover over a wall to place a ${tool}`);
+        return;
+      }
+      if (!openingPreview.fits) {
+        setStatusMessage(openingPreview.error ?? "Opening does not fit here");
+        return;
+      }
+      const newId = generateId(tool === "door" ? "door" : "win");
+      const res = execute({
+        type: "addOpening",
+        levelId: level.id,
+        id: newId,
+        wallId: openingPreview.wall.id,
+        openingType: openingPreview.type,
+        offset: openingPreview.offset,
+        width: openingPreview.width,
+        height: openingPreview.height,
+        sill: openingPreview.sill,
+        ...(openingPreview.type === "door"
+          ? { swing: DEFAULT_DOOR_SWING }
+          : {}),
+      });
+      if (res.ok) {
+        setSelection({ kind: "opening", id: newId });
+      }
       return;
     }
 
@@ -479,6 +632,48 @@ export function FloorPlanCanvas() {
       return;
     }
 
+    if (openingDragState) {
+      const opening = level.openings.find(
+        (o) => o.id === openingDragState.openingId,
+      );
+      const wall = level.walls.find((w) => w.id === openingDragState.wallId);
+      if (opening && wall) {
+        const start = nodeMap.get(wall.startNodeId);
+        const end = nodeMap.get(wall.endNodeId);
+        if (start && end) {
+          const wallLen = Math.hypot(end.x - start.x, end.y - start.y);
+          const world = screenToWorld(pointer, viewport);
+          const proj = projectPointOntoSegment(
+            world.x,
+            world.y,
+            start.x,
+            start.y,
+            end.x,
+            end.y,
+          );
+          const rawOffset = proj.t * wallLen - openingDragState.grabDeltaNm;
+          const step = computeOpeningSnapStep();
+          const snappedOffset =
+            !snapEnabled || altPressed
+              ? Math.round(rawOffset)
+              : Math.round(rawOffset / step) * step;
+          const clampedOffset = Math.max(
+            0,
+            Math.min(Math.round(wallLen) - opening.width, snappedOffset),
+          );
+          if (clampedOffset !== opening.offset) {
+            execute({
+              type: "updateOpening",
+              levelId: level.id,
+              openingId: opening.id,
+              offset: clampedOffset,
+            });
+          }
+        }
+      }
+      return;
+    }
+
     if (dragState) {
       const snap = computeSnappedFromScreen(
         pointer,
@@ -507,6 +702,50 @@ export function FloorPlanCanvas() {
       setDragState(null);
       setLiveSnap(null);
     }
+    if (openingDragState) {
+      commitBatch();
+      setOpeningDragState(null);
+    }
+  };
+
+  const handleOpeningMouseDown = (
+    e: Konva.KonvaEventObject<MouseEvent>,
+    opening: Opening,
+  ) => {
+    if (tool !== "select" || spacePressed || e.evt.button !== 0) {
+      return;
+    }
+    e.cancelBubble = true;
+    setSelection({ kind: "opening", id: opening.id });
+
+    const stage = e.target.getStage();
+    const pointer = stage?.getPointerPosition();
+    const wall = level.walls.find((w) => w.id === opening.wallId);
+    if (!pointer || !wall) {
+      return;
+    }
+    const start = nodeMap.get(wall.startNodeId);
+    const end = nodeMap.get(wall.endNodeId);
+    if (!start || !end) {
+      return;
+    }
+    const wallLen = Math.hypot(end.x - start.x, end.y - start.y);
+    const world = screenToWorld(pointer, viewport);
+    const proj = projectPointOntoSegment(
+      world.x,
+      world.y,
+      start.x,
+      start.y,
+      end.x,
+      end.y,
+    );
+    const grabPosNm = proj.t * wallLen;
+    beginBatch(opening.type === "door" ? "Move door" : "Move window");
+    setOpeningDragState({
+      openingId: opening.id,
+      wallId: wall.id,
+      grabDeltaNm: grabPosNm - opening.offset,
+    });
   };
 
   const handleNodeMouseDown = (
@@ -637,7 +876,7 @@ export function FloorPlanCanvas() {
     ? "grabbing"
     : tool === "pan" || spacePressed
       ? "grab"
-      : tool === "wall"
+      : tool === "wall" || tool === "door" || tool === "window"
         ? "crosshair"
         : "default";
 
@@ -787,10 +1026,154 @@ export function FloorPlanCanvas() {
               />
             );
           })}
+
+          {/* Doors and windows (derived directly from the model) */}
+          {level.openings.map((opening) => {
+            const wall = level.walls.find((w) => w.id === opening.wallId);
+            if (!wall) {
+              return null;
+            }
+            const geom = openingWorldGeometry(level, wall, opening);
+            if (!geom) {
+              return null;
+            }
+            const isSelected =
+              selection?.kind === "opening" && selection.id === opening.id;
+            const sStart = worldToScreen(geom.start, viewport);
+            const sEnd = worldToScreen(geom.end, viewport);
+            const wallPx = Math.max(4, geom.wallThickness * viewport.pxPerNm);
+            const strokeColor = isSelected ? "#1d4ed8" : "#0f172a";
+
+            if (opening.type === "door" && geom.door) {
+              const sHinge = worldToScreen(geom.door.hinge, viewport);
+              const sOpenTip = worldToScreen(geom.door.openTip, viewport);
+              const radiusPx = opening.width * viewport.pxPerNm;
+              return (
+                <Group
+                  key={opening.id}
+                  onMouseDown={(e) => handleOpeningMouseDown(e, opening)}
+                >
+                  <Line
+                    points={[sStart.x, sStart.y, sEnd.x, sEnd.y]}
+                    stroke="#fdfdfd"
+                    strokeWidth={wallPx + 2}
+                    lineCap="butt"
+                  />
+                  <Line
+                    points={[sStart.x, sStart.y, sEnd.x, sEnd.y]}
+                    stroke={isSelected ? "#93c5fd" : "transparent"}
+                    strokeWidth={wallPx}
+                    lineCap="butt"
+                  />
+                  <Line
+                    points={[sHinge.x, sHinge.y, sOpenTip.x, sOpenTip.y]}
+                    stroke={strokeColor}
+                    strokeWidth={isSelected ? 3 : 2.5}
+                    lineCap="round"
+                  />
+                  <Arc
+                    x={sHinge.x}
+                    y={sHinge.y}
+                    innerRadius={radiusPx}
+                    outerRadius={radiusPx}
+                    rotation={geom.door.arcStartDeg}
+                    angle={90}
+                    stroke={isSelected ? "#2563eb" : "#64748b"}
+                    strokeWidth={1.25}
+                    dash={[4, 3]}
+                    listening={false}
+                  />
+                </Group>
+              );
+            }
+
+            const halfPx = wallPx / 2;
+            const nx = geom.normal.x;
+            const ny = geom.normal.y;
+            return (
+              <Group
+                key={opening.id}
+                onMouseDown={(e) => handleOpeningMouseDown(e, opening)}
+              >
+                <Line
+                  points={[sStart.x, sStart.y, sEnd.x, sEnd.y]}
+                  stroke="#fdfdfd"
+                  strokeWidth={wallPx + 2}
+                  lineCap="butt"
+                />
+                <Line
+                  points={[
+                    sStart.x + nx * halfPx,
+                    sStart.y + ny * halfPx,
+                    sEnd.x + nx * halfPx,
+                    sEnd.y + ny * halfPx,
+                  ]}
+                  stroke={strokeColor}
+                  strokeWidth={isSelected ? 2 : 1.5}
+                />
+                <Line
+                  points={[
+                    sStart.x - nx * halfPx,
+                    sStart.y - ny * halfPx,
+                    sEnd.x - nx * halfPx,
+                    sEnd.y - ny * halfPx,
+                  ]}
+                  stroke={strokeColor}
+                  strokeWidth={isSelected ? 2 : 1.5}
+                />
+                <Line
+                  points={[sStart.x, sStart.y, sEnd.x, sEnd.y]}
+                  stroke={isSelected ? "#2563eb" : "#0284c7"}
+                  strokeWidth={2}
+                />
+              </Group>
+            );
+          })}
         </Layer>
 
         {/* Drawing preview & snap indicator layer */}
         <Layer listening={false}>
+          {openingPreview &&
+            (() => {
+              const geom = openingWorldGeometry(level, openingPreview.wall, {
+                type: openingPreview.type,
+                offset: openingPreview.offset,
+                width: openingPreview.width,
+                ...(openingPreview.type === "door"
+                  ? { swing: DEFAULT_DOOR_SWING }
+                  : {}),
+              });
+              if (!geom) {
+                return null;
+              }
+              const sStart = worldToScreen(geom.start, viewport);
+              const sEnd = worldToScreen(geom.end, viewport);
+              const color = openingPreview.fits ? "#16a34a" : "#dc2626";
+              const wallPx = Math.max(6, geom.wallThickness * viewport.pxPerNm);
+              return (
+                <Group>
+                  <Line
+                    points={[sStart.x, sStart.y, sEnd.x, sEnd.y]}
+                    stroke={color}
+                    strokeWidth={wallPx}
+                    opacity={0.45}
+                  />
+                  {openingPreview.type === "door" && geom.door && (
+                    <Line
+                      points={[
+                        worldToScreen(geom.door.hinge, viewport).x,
+                        worldToScreen(geom.door.hinge, viewport).y,
+                        worldToScreen(geom.door.openTip, viewport).x,
+                        worldToScreen(geom.door.openTip, viewport).y,
+                      ]}
+                      stroke={color}
+                      strokeWidth={2}
+                      dash={[4, 3]}
+                    />
+                  )}
+                </Group>
+              );
+            })()}
           {previewSegment && (
             <>
               <Line
@@ -900,9 +1283,15 @@ export function FloorPlanCanvas() {
             ? chainAnchor
               ? "Click next point or type length + Enter · Esc ends chain"
               : "Click to start drawing a wall · Alt bypasses snap"
-            : tool === "select"
-              ? "Click wall/corner to select · Drag corner to move · Del deletes"
-              : "Drag to pan · Wheel to zoom"}
+            : tool === "door" || tool === "window"
+              ? openingPreview
+                ? openingPreview.fits
+                  ? `Click to place ${tool} · ${formatLength(openingPreview.width, displayUnit)} wide`
+                  : openingPreview.error ?? "Cannot place here"
+                : `Hover over a wall to place a ${tool}`
+              : tool === "select"
+                ? "Click wall/corner/opening to select · Drag corner or opening · Del deletes"
+                : "Drag to pan · Wheel to zoom"}
         </span>
       </div>
     </div>

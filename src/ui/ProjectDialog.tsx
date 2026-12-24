@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ProjectSummary, SnapshotSummary } from "../storage";
-import { useEditorStore } from "./store";
+import type { ProjectSummary } from "../storage";
+import { useEditorStore, type SnapshotInfo } from "./store";
 
 interface ProjectDialogProps {
   onClose: () => void;
@@ -33,7 +33,7 @@ export function ProjectDialog({ onClose }: ProjectDialogProps) {
   );
 
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
+  const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
   const [renameDraft, setRenameDraft] = useState(activeProject.name);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "error" | "ok"; text: string } | null>(
@@ -182,6 +182,18 @@ export function ProjectDialog({ onClose }: ProjectDialogProps) {
               type="button"
               className="tool-btn primary"
               onClick={async () => {
+                // Apply any pending rename draft before capturing the snapshot.
+                const trimmedDraft = renameDraft.trim();
+                if (trimmedDraft.length > 0 && trimmedDraft !== activeProject.name) {
+                  const res = execute({
+                    type: "renameProject",
+                    name: trimmedDraft,
+                  });
+                  if (!res.ok) {
+                    setMessage({ kind: "error", text: res.error });
+                    return;
+                  }
+                }
                 const ok = await saveNow(true);
                 setMessage(
                   ok
@@ -316,7 +328,13 @@ export function ProjectDialog({ onClose }: ProjectDialogProps) {
               snapshots.map((s) => (
                 <div key={s.id} className="list-row">
                   <div className="list-row-info">
-                    <span>Snapshot #{s.id}</span>
+                    <span>
+                      Snapshot #{s.id}
+                      {s.projectName ? ` · ${s.projectName}` : ""}
+                      {s.wallCount !== undefined
+                        ? ` (${s.wallCount} ${s.wallCount === 1 ? "wall" : "walls"})`
+                        : ""}
+                    </span>
                     <span className="list-meta">
                       {formatTimestamp(s.createdAt)}
                     </span>

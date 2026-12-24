@@ -23,12 +23,18 @@ import {
   type Viewport,
 } from "../editor2d/viewport";
 
-export type EditorTool = "select" | "wall" | "pan";
+export type EditorTool = "select" | "wall" | "door" | "window" | "pan";
 
 export type Selection =
   | { kind: "wall"; id: string }
   | { kind: "node"; id: string }
+  | { kind: "opening"; id: string }
   | null;
+
+export interface SnapshotInfo extends SnapshotSummary {
+  projectName?: string;
+  wallCount?: number;
+}
 
 const LAST_PROJECT_SETTING_KEY = "lastProjectId";
 
@@ -92,7 +98,7 @@ export interface EditorState {
   saveNow: (createSnapshot?: boolean) => Promise<boolean>;
   flushAutosave: () => Promise<boolean>;
   listProjects: () => Promise<ProjectSummary[]>;
-  listSnapshots: () => Promise<SnapshotSummary[]>;
+  listSnapshots: () => Promise<SnapshotInfo[]>;
   createNewProject: (name?: string) => Promise<void>;
   openProject: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   deleteProjectById: (id: string) => Promise<void>;
@@ -239,11 +245,17 @@ export const useEditorStore = create<EditorState>((set, get) => {
               levelId: activeLevelId,
               wallId: selection.id,
             })
-          : execute({
-              type: "deleteNode",
-              levelId: activeLevelId,
-              nodeId: selection.id,
-            });
+          : selection.kind === "node"
+            ? execute({
+                type: "deleteNode",
+                levelId: activeLevelId,
+                nodeId: selection.id,
+              })
+            : execute({
+                type: "deleteOpening",
+                levelId: activeLevelId,
+                openingId: selection.id,
+              });
       if (result.ok) {
         set({ selection: null });
       }
@@ -304,7 +316,27 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     listProjects: () => storage.listProjects(),
 
-    listSnapshots: () => storage.listSnapshots(history.state.id),
+    listSnapshots: async () => {
+      const summaries = await storage.listSnapshots(history.state.id);
+      const enriched: SnapshotInfo[] = [];
+      for (const s of summaries) {
+        try {
+          const snap = await storage.loadSnapshot(s.id);
+          if (snap) {
+            const wallCount = snap.levels.reduce(
+              (sum, lvl) => sum + lvl.walls.length,
+              0,
+            );
+            enriched.push({ ...s, projectName: snap.name, wallCount });
+            continue;
+          }
+        } catch {
+          // Fallback to base summary if snapshot preview fails.
+        }
+        enriched.push(s);
+      }
+      return enriched;
+    },
 
     createNewProject: async (name) => {
       await get().flushAutosave();
@@ -378,11 +410,15 @@ export const useEditorStore = create<EditorState>((set, get) => {
         return { ok: false, error: parsed.error };
       }
       await get().flushAutosave();
-      // Give imported project a fresh ID if one already exists with the same ID?
-      // Keep the validated ID so re-importing a backup updates cleanly.
-      replaceActiveProject(parsed.value, set);
-      await autosave?.saveNow(parsed.value, { createSnapshot: true });
-      await storage.setSetting(LAST_PROJECT_SETTING_KEY, parsed.value.id);
+      // Never overwrite an existing saved project on import; clone ID if needed.
+      const existing = await storage.listProjects();
+      const idTaken = existing.some((p) => p.id === parsed.value.id);
+      const projectToLoad: Project = idTaken
+        ? { ...parsed.value, id: generateId("proj") }
+        : parsed.value;
+      replaceActiveProject(projectToLoad, set);
+      await autosave?.saveNow(projectToLoad, { createSnapshot: true });
+      await storage.setSetting(LAST_PROJECT_SETTING_KEY, projectToLoad.id);
       return { ok: true };
     },
 

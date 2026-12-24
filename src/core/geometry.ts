@@ -1,5 +1,14 @@
-import type { DisplayUnit, Level, Node, Opening, Wall } from "./model";
-import { NM_PER_CM, NM_PER_INCH } from "./units";
+import {
+  isSafeIntNm,
+  wallLengthNm,
+  type DisplayUnit,
+  type DoorSwing,
+  type Level,
+  type Node,
+  type Opening,
+  type Wall,
+} from "./model";
+import { NM_PER_CM, NM_PER_FOOT, NM_PER_INCH } from "./units";
 
 export interface Point2D {
   x: number;
@@ -438,6 +447,196 @@ export function splitWallOpenings(
   }
 
   return { ok: true, firstHalf, secondHalf };
+}
+
+export interface OpeningFitInput {
+  offset: number;
+  width: number;
+  height: number;
+  sill: number;
+}
+
+export type OpeningFitResult = { ok: true } | { ok: false; error: string };
+
+/** Standard default opening dimensions in integer nanometres. */
+export const DEFAULT_DOOR_WIDTH_NM = 3 * NM_PER_FOOT;
+export const DEFAULT_DOOR_HEIGHT_NM = 7 * NM_PER_FOOT;
+export const DEFAULT_DOOR_SILL_NM = 0;
+export const DEFAULT_DOOR_SWING: DoorSwing = "in-left";
+
+export const DEFAULT_WINDOW_WIDTH_NM = 3 * NM_PER_FOOT;
+export const DEFAULT_WINDOW_HEIGHT_NM = 4 * NM_PER_FOOT;
+export const DEFAULT_WINDOW_SILL_NM = 3 * NM_PER_FOOT;
+
+/** Returns the effective height of a wall (custom height or owning level height). */
+export function effectiveWallHeightNm(level: Level, wall: Wall): number {
+  return wall.height ?? level.height;
+}
+
+/**
+ * Validates that an opening fits inside its host wall's length, height, and
+ * does not overlap any sibling opening on the same wall (edge-to-edge allowed).
+ */
+export function validateOpeningFit(
+  level: Level,
+  wall: Wall,
+  candidate: OpeningFitInput,
+  ignoreOpeningId?: string,
+): OpeningFitResult {
+  if (!isSafeIntNm(candidate.offset) || candidate.offset < 0) {
+    return { ok: false, error: "Opening offset must be a non-negative integer" };
+  }
+  if (!isSafeIntNm(candidate.width) || candidate.width <= 0) {
+    return { ok: false, error: "Opening width must be greater than zero" };
+  }
+  if (!isSafeIntNm(candidate.height) || candidate.height <= 0) {
+    return { ok: false, error: "Opening height must be greater than zero" };
+  }
+  if (!isSafeIntNm(candidate.sill) || candidate.sill < 0) {
+    return { ok: false, error: "Opening sill height cannot be negative" };
+  }
+
+  const wallLen = wallLengthNm(level, wall);
+  if (wallLen === null) {
+    return { ok: false, error: "Host wall endpoints are missing" };
+  }
+  if (candidate.offset + candidate.width > wallLen) {
+    return { ok: false, error: "Opening does not fit within wall length" };
+  }
+
+  const wallHeight = effectiveWallHeightNm(level, wall);
+  if (candidate.sill + candidate.height > wallHeight) {
+    return { ok: false, error: "Opening exceeds wall height" };
+  }
+
+  const candStart = candidate.offset;
+  const candEnd = candidate.offset + candidate.width;
+  for (const existing of level.openings) {
+    if (existing.wallId !== wall.id || existing.id === ignoreOpeningId) {
+      continue;
+    }
+    const existStart = existing.offset;
+    const existEnd = existing.offset + existing.width;
+    // Touching edges are allowed; strict overlap is rejected.
+    if (candStart < existEnd && candEnd > existStart) {
+      return {
+        ok: false,
+        error: "Opening overlaps another opening on this wall",
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+export interface OpeningWorldGeometry {
+  start: Point2D;
+  end: Point2D;
+  center: Point2D;
+  tangent: Point2D;
+  normal: Point2D;
+  wallThickness: number;
+  /** Door swing geometry when opening.type === "door". */
+  door?: {
+    hinge: Point2D;
+    closedEnd: Point2D;
+    openTip: Point2D;
+    /** Start angle (deg) for a +90° clockwise arc from closedEnd to openTip. */
+    arcStartDeg: number;
+  };
+}
+
+/**
+ * Derives world-space geometry for rendering an opening (door or window)
+ * directly from the level model.
+ */
+export function openingWorldGeometry(
+  level: Level,
+  wall: Wall,
+  opening: Pick<Opening, "type" | "offset" | "width" | "swing">,
+): OpeningWorldGeometry | null {
+  const startNode = level.nodes.find((n) => n.id === wall.startNodeId);
+  const endNode = level.nodes.find((n) => n.id === wall.endNodeId);
+  if (!startNode || !endNode) {
+    return null;
+  }
+  const dx = endNode.x - startNode.x;
+  const dy = endNode.y - startNode.y;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) {
+    return null;
+  }
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+
+  const d0 = opening.offset;
+  const d1 = opening.offset + opening.width;
+  const dm = d0 + opening.width / 2;
+
+  const start: Point2D = {
+    x: Math.round(startNode.x + ux * d0),
+    y: Math.round(startNode.y + uy * d0),
+  };
+  const end: Point2D = {
+    x: Math.round(startNode.x + ux * d1),
+    y: Math.round(startNode.y + uy * d1),
+  };
+  const center: Point2D = {
+    x: Math.round(startNode.x + ux * dm),
+    y: Math.round(startNode.y + uy * dm),
+  };
+
+  if (opening.type !== "door") {
+    return {
+      start,
+      end,
+      center,
+      tangent: { x: ux, y: uy },
+      normal: { x: nx, y: ny },
+      wallThickness: wall.thickness,
+    };
+  }
+
+  const swing: DoorSwing = opening.swing ?? DEFAULT_DOOR_SWING;
+  const normalSign = swing.startsWith("in") ? 1 : -1;
+  const hingeAtStart = swing.endsWith("left");
+
+  const hinge = hingeAtStart ? start : end;
+  const closedEnd = hingeAtStart ? end : start;
+  const closedDirX = hingeAtStart ? ux : -ux;
+  const closedDirY = hingeAtStart ? uy : -uy;
+  const openDirX = normalSign * nx;
+  const openDirY = normalSign * ny;
+
+  const openTip: Point2D = {
+    x: Math.round(hinge.x + openDirX * opening.width),
+    y: Math.round(hinge.y + openDirY * opening.width),
+  };
+
+  const aClosed = Math.atan2(closedDirY, closedDirX);
+  const aOpen = Math.atan2(openDirY, openDirX);
+  let delta = aOpen - aClosed;
+  while (delta > Math.PI) delta -= 2 * Math.PI;
+  while (delta < -Math.PI) delta += 2 * Math.PI;
+  const arcStartRad = delta >= 0 ? aClosed : aOpen;
+  const arcStartDeg = (arcStartRad * 180) / Math.PI;
+
+  return {
+    start,
+    end,
+    center,
+    tangent: { x: ux, y: uy },
+    normal: { x: nx, y: ny },
+    wallThickness: wall.thickness,
+    door: {
+      hinge,
+      closedEnd,
+      openTip,
+      arcStartDeg,
+    },
+  };
 }
 
 export interface WallPolygon {
