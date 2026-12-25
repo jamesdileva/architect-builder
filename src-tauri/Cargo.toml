@@ -1,6 +1,6 @@
 [package]
 name = "architect-builder"
-version = "0.1.0"
+version = "1.0.0"
 description = "Local Windows desktop app: draw a floor plan in 2D, see it in 3D."
 authors = ["Architect Builder"]
 edition = "2021"

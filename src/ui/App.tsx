@@ -1,5 +1,8 @@
 import { Suspense, lazy, useEffect, useState } from "react";
 import { FloorPlanCanvas } from "../editor2d/FloorPlanCanvas";
+import { AboutDialog } from "./AboutDialog";
+import { FirstRunHint } from "./FirstRunHint";
+import { LevelSwitcher } from "./LevelSwitcher";
 import { OpeningInspector } from "./OpeningInspector";
 import { ProjectDialog } from "./ProjectDialog";
 import { RoomInspector } from "./RoomInspector";
@@ -11,6 +14,7 @@ const Scene3D = lazy(() => import("../viewer3d/Scene3D"));
 export function App() {
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   const project = useEditorStore((s) => s.project);
   const tool = useEditorStore((s) => s.tool);
@@ -71,7 +75,7 @@ export function App() {
         return;
       }
 
-      if (projectsOpen || shortcutsOpen) {
+      if (projectsOpen || shortcutsOpen || aboutOpen) {
         return;
       }
 
@@ -155,6 +159,7 @@ export function App() {
     saveNow,
     projectsOpen,
     shortcutsOpen,
+    aboutOpen,
   ]);
 
   const displayUnit = project.displayUnit;
@@ -340,6 +345,14 @@ export function App() {
           >
             ?
           </button>
+          <button
+            type="button"
+            className="tool-btn"
+            onClick={() => setAboutOpen(true)}
+            title="About Architect Builder & disclaimer"
+          >
+            About
+          </button>
         </div>
 
         {statusMessage && (
@@ -353,6 +366,8 @@ export function App() {
         {viewMode !== "3d" && (
           <section className="pane-2d">
             <FloorPlanCanvas />
+            <LevelSwitcher />
+            <FirstRunHint />
             <OpeningInspector />
             <RoomInspector />
           </section>
@@ -370,6 +385,7 @@ export function App() {
       {shortcutsOpen && (
         <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />
       )}
+      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
     </div>
   );
 }

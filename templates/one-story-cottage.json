@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "id": "template-one-story-cottage",
+  "name": "1-Story Cottage",
+  "displayUnit": "imperial",
+  "levels": [
+    {
+      "id": "lvl-1",
+      "name": "Main Floor",
+      "elevation": 0,
+      "height": 2438400000,
+      "nodes": [
+        { "id": "n0", "x": 0, "y": 0 },
+        { "id": "n1", "x": 4876800000, "y": 0 },
+        { "id": "n2", "x": 8534400000, "y": 0 },
+        { "id": "n3", "x": 8534400000, "y": 3657600000 },
+        { "id": "n4", "x": 8534400000, "y": 6096000000 },
+        { "id": "n5", "x": 4876800000, "y": 6096000000 },
+        { "id": "n6", "x": 0, "y": 6096000000 },
+        { "id": "n7", "x": 4876800000, "y": 3657600000 }
+      ],
+      "walls": [
+        { "id": "w-n1", "startNodeId": "n0", "endNodeId": "n1", "thickness": 152400000 },
+        { "id": "w-n2", "startNodeId": "n1", "endNodeId": "n2", "thickness": 152400000 },
+        { "id": "w-e1", "startNodeId": "n2", "endNodeId": "n3", "thickness": 152400000 },
+        { "id": "w-e2", "startNodeId": "n3", "endNodeId": "n4", "thickness": 152400000 },
+        { "id": "w-s2", "startNodeId": "n4", "endNodeId": "n5", "thickness": 152400000 },
+        { "id": "w-s1", "startNodeId": "n5", "endNodeId": "n6", "thickness": 152400000 },
+        { "id": "w-w1", "startNodeId": "n6", "endNodeId": "n0", "thickness": 152400000 },
+        { "id": "w-div-n", "startNodeId": "n1", "endNodeId": "n7", "thickness": 152400000 },
+        { "id": "w-div-s", "startNodeId": "n7", "endNodeId": "n5", "thickness": 152400000 },
+        { "id": "w-mid-e", "startNodeId": "n7", "endNodeId": "n3", "thickness": 152400000 }
+      ],
+      "openings": [
+        {
+          "id": "door-entry",
+          "wallId": "w-s1",
+          "type": "door",
+          "offset": 1828800000,
+          "width": 914400000,
+          "height": 2133600000,
+          "sill": 0,
+          "swing": "in-left"
+        },
+        {
+          "id": "door-bed",
+          "wallId": "w-div-n",
+          "type": "door",
+          "offset": 1219200000,
+          "width": 914400000,
+          "height": 2133600000,
+          "sill": 0,
+          "swing": "in-right"
+        },
+        {
+          "id": "door-bath",
+          "wallId": "w-div-s",
+          "type": "door",
+          "offset": 609600000,
+          "width": 914400000,
+          "height": 2133600000,
+          "sill": 0,
+          "swing": "in-left"
+        },
+        {
+          "id": "win-living-w1",
+          "wallId": "w-w1",
+          "type": "window",
+          "offset": 1219200000,
+          "width": 1219200000,
+          "height": 1219200000,
+          "sill": 914400000
+        },
+        {
+          "id": "win-living-w2",
+          "wallId": "w-w1",
+          "type": "window",
+          "offset": 3657600000,
+          "width": 1219200000,
+          "height": 1219200000,
+          "sill": 914400000
+        },
+        {
+          "id": "win-living-n",
+          "wallId": "w-n1",
+          "type": "window",
+          "offset": 1828800000,
+          "width": 1219200000,
+          "height": 1219200000,
+          "sill": 914400000
+        },
+        {
+          "id": "win-bed-n",
+          "wallId": "w-n2",
+          "type": "window",
+          "offset": 1219200000,
+          "width": 1219200000,
+          "height": 1219200000,
+          "sill": 914400000
+        },
+        {
+          "id": "win-bed-e",
+          "wallId": "w-e1",
+          "type": "window",
+          "offset": 1219200000,
+          "width": 914400000,
+          "height": 1219200000,
+          "sill": 914400000
+        },
+        {
+          "id": "win-bath-s",
+          "wallId": "w-s2",
+          "type": "window",
+          "offset": 1524000000,
+          "width": 609600000,
+          "height": 914400000,
+          "sill": 1219200000
+        }
+      ],
+      "rooms": [
+        { "id": "r-living", "name": "Living & Kitchen", "anchorX": 2438400000, "anchorY": 3048000000 },
+        { "id": "r-bed", "name": "Bedroom", "anchorX": 6705600000, "anchorY": 1828800000 },
+        { "id": "r-bath", "name": "Bath", "anchorX": 6705600000, "anchorY": 4876800000 }
+      ]
+    }
+  ]
+}

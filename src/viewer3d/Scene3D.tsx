@@ -10,6 +10,7 @@ export default function Scene3D() {
   const [resetSignal, setResetSignal] = useState(0);
 
   const project = useEditorStore((s) => s.project);
+  const activeLevelId = useEditorStore((s) => s.activeLevelId);
   const selection = useEditorStore((s) => s.selection);
 
   const { center, distance } = useMemo<{
@@ -87,8 +88,10 @@ export default function Scene3D() {
           <LevelMeshes
             key={level.id}
             level={level}
-            selectedWallId={selectedWallId}
-            selectedOpeningId={selectedOpeningId}
+            selectedWallId={level.id === activeLevelId ? selectedWallId : null}
+            selectedOpeningId={
+              level.id === activeLevelId ? selectedOpeningId : null
+            }
           />
         ))}
 

@@ -18,6 +18,7 @@ import {
 import {
   AutosaveController,
   createStorageAdapter,
+  instantiateTemplate,
   type ProjectSummary,
   type SaveStatus,
   type SnapshotSummary,
@@ -51,6 +52,7 @@ export interface SnapshotInfo extends SnapshotSummary {
 }
 
 const LAST_PROJECT_SETTING_KEY = "lastProjectId";
+const FIRST_RUN_DISMISSED_KEY = "firstRunDismissed";
 
 let fallbackSeq = 1;
 export function generateId(prefix: string): string {
@@ -91,9 +93,15 @@ export interface EditorState {
   saveError: string | null;
   storageKind: "memory" | "sqlite";
   storageReady: boolean;
+  firstRunDismissed: boolean;
 
   setTool: (tool: EditorTool) => void;
   setViewMode: (mode: ViewMode) => void;
+  setActiveLevel: (levelId: string) => void;
+  addLevel: (name?: string) => void;
+  renameActiveLevel: (name: string) => void;
+  deleteActiveLevel: () => void;
+  dismissFirstRun: () => Promise<void>;
   setSelection: (selection: Selection) => void;
   setViewport: (viewport: Viewport) => void;
   panBy: (dx: number, dy: number) => void;
@@ -119,6 +127,7 @@ export interface EditorState {
   listProjects: () => Promise<ProjectSummary[]>;
   listSnapshots: () => Promise<SnapshotInfo[]>;
   createNewProject: (name?: string) => Promise<void>;
+  createProjectFromTemplate: (templateId: string) => Promise<void>;
   openProject: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   deleteProjectById: (id: string) => Promise<void>;
   restoreSnapshot: (snapshotId: number) => Promise<{ ok: true } | { ok: false; error: string }>;
@@ -186,9 +195,56 @@ export const useEditorStore = create<EditorState>((set, get) => {
     saveError: null,
     storageKind: storage.kind,
     storageReady: false,
+    firstRunDismissed: false,
 
     setTool: (tool) => set({ tool, statusMessage: null }),
     setViewMode: (viewMode) => set({ viewMode }),
+    setActiveLevel: (levelId) =>
+      set((s) =>
+        s.project.levels.some((l) => l.id === levelId)
+          ? { activeLevelId: levelId, selection: null, statusMessage: null }
+          : s,
+      ),
+    addLevel: (name) => {
+      const levels = history.state.levels;
+      const top = levels[levels.length - 1]!;
+      const id = generateId("lvl");
+      const res = get().execute({
+        type: "addLevel",
+        id,
+        name: name?.trim() || `Level ${levels.length + 1}`,
+        elevation: top.elevation + top.height,
+        height: top.height,
+      });
+      if (res.ok) {
+        set({ activeLevelId: id, selection: null });
+      }
+    },
+    renameActiveLevel: (name) => {
+      get().execute({
+        type: "renameLevel",
+        levelId: get().activeLevelId,
+        name,
+      });
+    },
+    deleteActiveLevel: () => {
+      const currentId = get().activeLevelId;
+      const res = get().execute({ type: "deleteLevel", levelId: currentId });
+      if (res.ok) {
+        set({
+          activeLevelId: history.state.levels[0]!.id,
+          selection: null,
+        });
+      }
+    },
+    dismissFirstRun: async () => {
+      set({ firstRunDismissed: true });
+      try {
+        await storage.setSetting(FIRST_RUN_DISMISSED_KEY, "1");
+      } catch {
+        // Non-fatal UI preference.
+      }
+    },
     setSelection: (selection) => set({ selection }),
     setViewport: (viewport) => set({ viewport }),
     panBy: (dx, dy) =>
@@ -366,6 +422,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
       }
       initialized = true;
       try {
+        const dismissed = await storage.getSetting(FIRST_RUN_DISMISSED_KEY);
+        const firstRunDismissed = dismissed === "1";
         const lastId = await storage.getSetting(LAST_PROJECT_SETTING_KEY);
         if (lastId) {
           const loaded = await storage.loadProject(lastId);
@@ -376,6 +434,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
               storageReady: true,
               saveStatus: "saved",
               saveError: null,
+              firstRunDismissed,
               viewMode: hasWalls ? "split" : "2d",
             });
             return;
@@ -392,6 +451,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
               storageReady: true,
               saveStatus: "saved",
               saveError: null,
+              firstRunDismissed,
               viewMode: hasWalls ? "split" : "2d",
             });
             return;
@@ -399,7 +459,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
         }
         await storage.saveProject(history.state, { createSnapshot: true });
         await storage.setSetting(LAST_PROJECT_SETTING_KEY, history.state.id);
-        set({ storageReady: true, saveStatus: "saved", saveError: null });
+        set({
+          storageReady: true,
+          saveStatus: "saved",
+          saveError: null,
+          firstRunDismissed,
+        });
       } catch (err) {
         const message =
           err instanceof Error ? err.message : "Failed to initialize storage";
@@ -454,6 +519,16 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const unit = get().project.displayUnit;
       const fresh = makeFreshProject(name?.trim() || "Untitled Floor Plan", unit);
       replaceActiveProject(fresh, set);
+      set({ viewMode: "2d" });
+      await autosave?.saveNow(fresh, { createSnapshot: true });
+      await storage.setSetting(LAST_PROJECT_SETTING_KEY, fresh.id);
+    },
+
+    createProjectFromTemplate: async (templateId) => {
+      await get().flushAutosave();
+      const fresh = instantiateTemplate(templateId, generateId);
+      replaceActiveProject(fresh, set);
+      set({ viewMode: "split" });
       await autosave?.saveNow(fresh, { createSnapshot: true });
       await storage.setSetting(LAST_PROJECT_SETTING_KEY, fresh.id);
     },

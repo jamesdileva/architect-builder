@@ -25,3 +25,8 @@ export {
   type SnapshotSummary,
   type StorageAdapter,
 } from "./types";
+export {
+  PROJECT_TEMPLATES,
+  instantiateTemplate,
+  type ProjectTemplate,
+} from "./templates";

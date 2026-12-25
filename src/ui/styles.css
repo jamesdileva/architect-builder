@@ -592,3 +592,125 @@ body,
   white-space: nowrap;
   color: #0f172a;
 }
+
+.level-switcher {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  background-color: rgba(255, 255, 255, 0.94);
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  font-size: 12px;
+}
+
+.level-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.level-switcher select,
+.level-rename-form input {
+  font-size: 12px;
+  font-family: inherit;
+  padding: 2px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+.level-btn {
+  appearance: none;
+  border: 1px solid #d0d7de;
+  background-color: #ffffff;
+  color: #1f2328;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.level-btn:hover:not(:disabled) {
+  background-color: #f3f4f6;
+}
+
+.level-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.first-run-hint {
+  position: absolute;
+  left: 12px;
+  bottom: 38px;
+  z-index: 10;
+  width: 340px;
+  max-width: calc(100% - 24px);
+  padding: 12px 14px;
+  background-color: rgba(255, 255, 255, 0.97);
+  border: 1px solid #93c5fd;
+  border-radius: 9px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  font-size: 12px;
+  color: #1f2328;
+}
+
+.first-run-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.first-run-hint ol {
+  margin: 0 0 10px 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #334155;
+}
+
+.first-run-hint code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  background-color: #eff6ff;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.first-run-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.about-card {
+  max-width: 440px;
+}
+
+.about-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #334155;
+}
+
+.about-disclaimer {
+  padding: 10px 12px;
+  border-radius: 7px;
+  background-color: #fffbeb;
+  border: 1px solid #fcd34d;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #78350f;
+}

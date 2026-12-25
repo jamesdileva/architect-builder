@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ProjectSummary } from "../storage";
+import { PROJECT_TEMPLATES } from "../storage";
 import { useEditorStore, type SnapshotInfo } from "./store";
 
 interface ProjectDialogProps {
@@ -24,6 +24,9 @@ export function ProjectDialog({ onClose }: ProjectDialogProps) {
   const listProjects = useEditorStore((s) => s.listProjects);
   const listSnapshots = useEditorStore((s) => s.listSnapshots);
   const createNewProject = useEditorStore((s) => s.createNewProject);
+  const createProjectFromTemplate = useEditorStore(
+    (s) => s.createProjectFromTemplate,
+  );
   const openProject = useEditorStore((s) => s.openProject);
   const deleteProjectById = useEditorStore((s) => s.deleteProjectById);
   const restoreSnapshot = useEditorStore((s) => s.restoreSnapshot);
@@ -32,7 +35,9 @@ export function ProjectDialog({ onClose }: ProjectDialogProps) {
     (s) => s.exportActiveProjectJson,
   );
 
-  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [projects, setProjects] = useState<
+    Array<{ id: string; name: string; schemaVersion: number; updatedAt: number }>
+  >([]);
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
   const [renameDraft, setRenameDraft] = useState(activeProject.name);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -219,6 +224,21 @@ export function ProjectDialog({ onClose }: ProjectDialogProps) {
             >
               New Project
             </button>
+            {PROJECT_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                className="tool-btn"
+                title={tpl.description}
+                onClick={async () => {
+                  await createProjectFromTemplate(tpl.id);
+                  setMessage({ kind: "ok", text: `Created from ${tpl.name}` });
+                  await refresh();
+                }}
+              >
+                + {tpl.name}
+              </button>
+            ))}
             <button type="button" className="tool-btn" onClick={handleExport}>
               Export JSON
             </button>

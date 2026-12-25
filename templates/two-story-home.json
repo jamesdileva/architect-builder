@@ -1,0 +1,191 @@
+{
+  "schemaVersion": 1,
+  "id": "template-two-story-home",
+  "name": "2-Story Home",
+  "displayUnit": "imperial",
+  "levels": [
+    {
+      "id": "lvl-1",
+      "name": "Level 1",
+      "elevation": 0,
+      "height": 2438400000,
+      "nodes": [
+        { "id": "l1-n0", "x": 0, "y": 0 },
+        { "id": "l1-n1", "x": 3657600000, "y": 0 },
+        { "id": "l1-n2", "x": 7315200000, "y": 0 },
+        { "id": "l1-n3", "x": 7315200000, "y": 3048000000 },
+        { "id": "l1-n4", "x": 7315200000, "y": 6096000000 },
+        { "id": "l1-n5", "x": 3657600000, "y": 6096000000 },
+        { "id": "l1-n6", "x": 0, "y": 6096000000 },
+        { "id": "l1-n7", "x": 3657600000, "y": 3048000000 }
+      ],
+      "walls": [
+        { "id": "l1-w-n1", "startNodeId": "l1-n0", "endNodeId": "l1-n1", "thickness": 152400000 },
+        { "id": "l1-w-n2", "startNodeId": "l1-n1", "endNodeId": "l1-n2", "thickness": 152400000 },
+        { "id": "l1-w-e1", "startNodeId": "l1-n2", "endNodeId": "l1-n3", "thickness": 152400000 },
+        { "id": "l1-w-e2", "startNodeId": "l1-n3", "endNodeId": "l1-n4", "thickness": 152400000 },
+        { "id": "l1-w-s2", "startNodeId": "l1-n4", "endNodeId": "l1-n5", "thickness": 152400000 },
+        { "id": "l1-w-s1", "startNodeId": "l1-n5", "endNodeId": "l1-n6", "thickness": 152400000 },
+        { "id": "l1-w-w1", "startNodeId": "l1-n6", "endNodeId": "l1-n0", "thickness": 152400000 },
+        { "id": "l1-w-div-n", "startNodeId": "l1-n1", "endNodeId": "l1-n7", "thickness": 152400000 },
+        { "id": "l1-w-div-s", "startNodeId": "l1-n7", "endNodeId": "l1-n5", "thickness": 152400000 },
+        { "id": "l1-w-mid-e", "startNodeId": "l1-n7", "endNodeId": "l1-n3", "thickness": 152400000 }
+      ],
+      "openings": [
+        {
+          "id": "l1-door-front",
+          "wallId": "l1-w-s1",
+          "type": "door",
+          "offset": 1219200000,
+          "width": 914400000,
+          "height": 2133600000,
+          "sill": 0,
+          "swing": "in-left"
+        },
+        {
+          "id": "l1-door-kitchen",
+          "wallId": "l1-w-div-n",
+          "type": "door",
+          "offset": 914400000,
+          "width": 914400000,
+          "height": 2133600000,
+          "sill": 0,
+          "swing": "in-right"
+        },
+        {
+          "id": "l1-door-dining",
+          "wallId": "l1-w-div-s",
+          "type": "door",
+          "offset": 914400000,
+          "width": 914400000,
+          "height": 2133600000,
+          "sill": 0,
+          "swing": "in-left"
+        },
+        {
+          "id": "l1-win-living-w",
+          "wallId": "l1-w-w1",
+          "type": "window",
+          "offset": 2133600000,
+          "width": 1828800000,
+          "height": 1219200000,
+          "sill": 914400000
+        },
+        {
+          "id": "l1-win-kitchen-n",
+          "wallId": "l1-w-n2",
+          "type": "window",
+          "offset": 1219200000,
+          "width": 1219200000,
+          "height": 1219200000,
+          "sill": 914400000
+        },
+        {
+          "id": "l1-win-dining-s",
+          "wallId": "l1-w-s2",
+          "type": "window",
+          "offset": 1219200000,
+          "width": 1219200000,
+          "height": 1219200000,
+          "sill": 914400000
+        }
+      ],
+      "rooms": [
+        { "id": "l1-r-living", "name": "Living Room", "anchorX": 1828800000, "anchorY": 3048000000 },
+        { "id": "l1-r-kitchen", "name": "Kitchen", "anchorX": 5486400000, "anchorY": 1524000000 },
+        { "id": "l1-r-dining", "name": "Dining", "anchorX": 5486400000, "anchorY": 4572000000 }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "name": "Level 2",
+      "elevation": 2438400000,
+      "height": 2438400000,
+      "nodes": [
+        { "id": "l2-n0", "x": 0, "y": 0 },
+        { "id": "l2-n1", "x": 3657600000, "y": 0 },
+        { "id": "l2-n2", "x": 7315200000, "y": 0 },
+        { "id": "l2-n3", "x": 7315200000, "y": 3657600000 },
+        { "id": "l2-n4", "x": 7315200000, "y": 6096000000 },
+        { "id": "l2-n5", "x": 3657600000, "y": 6096000000 },
+        { "id": "l2-n6", "x": 0, "y": 6096000000 },
+        { "id": "l2-n7", "x": 3657600000, "y": 3657600000 }
+      ],
+      "walls": [
+        { "id": "l2-w-n1", "startNodeId": "l2-n0", "endNodeId": "l2-n1", "thickness": 152400000 },
+        { "id": "l2-w-n2", "startNodeId": "l2-n1", "endNodeId": "l2-n2", "thickness": 152400000 },
+        { "id": "l2-w-e1", "startNodeId": "l2-n2", "endNodeId": "l2-n3", "thickness": 152400000 },
+        { "id": "l2-w-e2", "startNodeId": "l2-n3", "endNodeId": "l2-n4", "thickness": 152400000 },
+        { "id": "l2-w-s2", "startNodeId": "l2-n4", "endNodeId": "l2-n5", "thickness": 152400000 },
+        { "id": "l2-w-s1", "startNodeId": "l2-n5", "endNodeId": "l2-n6", "thickness": 152400000 },
+        { "id": "l2-w-w1", "startNodeId": "l2-n6", "endNodeId": "l2-n0", "thickness": 152400000 },
+        { "id": "l2-w-div-n", "startNodeId": "l2-n1", "endNodeId": "l2-n7", "thickness": 152400000 },
+        { "id": "l2-w-div-s", "startNodeId": "l2-n7", "endNodeId": "l2-n5", "thickness": 152400000 },
+        { "id": "l2-w-mid-e", "startNodeId": "l2-n7", "endNodeId": "l2-n3", "thickness": 152400000 }
+      ],
+      "openings": [
+        {
+          "id": "l2-door-bed2",
+          "wallId": "l2-w-div-n",
+          "type": "door",
+          "offset": 1219200000,
+          "width": 914400000,
+          "height": 2133600000,
+          "sill": 0,
+          "swing": "in-right"
+        },
+        {
+          "id": "l2-door-bath",
+          "wallId": "l2-w-div-s",
+          "type": "door",
+          "offset": 609600000,
+          "width": 914400000,
+          "height": 2133600000,
+          "sill": 0,
+          "swing": "in-left"
+        },
+        {
+          "id": "l2-win-primary-w",
+          "wallId": "l2-w-w1",
+          "type": "window",
+          "offset": 2133600000,
+          "width": 1828800000,
+          "height": 1219200000,
+          "sill": 914400000
+        },
+        {
+          "id": "l2-win-primary-s",
+          "wallId": "l2-w-s1",
+          "type": "window",
+          "offset": 1219200000,
+          "width": 1219200000,
+          "height": 1219200000,
+          "sill": 914400000
+        },
+        {
+          "id": "l2-win-bed2-n",
+          "wallId": "l2-w-n2",
+          "type": "window",
+          "offset": 1219200000,
+          "width": 1219200000,
+          "height": 1219200000,
+          "sill": 914400000
+        },
+        {
+          "id": "l2-win-bath-e",
+          "wallId": "l2-w-e2",
+          "type": "window",
+          "offset": 914400000,
+          "width": 609600000,
+          "height": 914400000,
+          "sill": 1219200000
+        }
+      ],
+      "rooms": [
+        { "id": "l2-r-primary", "name": "Primary Bedroom", "anchorX": 1828800000, "anchorY": 3048000000 },
+        { "id": "l2-r-bed2", "name": "Bedroom 2", "anchorX": 5486400000, "anchorY": 1828800000 },
+        { "id": "l2-r-bath", "name": "Bath", "anchorX": 5486400000, "anchorY": 4876800000 }
+      ]
+    }
+  ]
+}
