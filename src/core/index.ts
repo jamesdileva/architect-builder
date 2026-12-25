@@ -96,3 +96,12 @@ export {
   validateProject,
   type ValidationResult,
 } from "./serialization";
+
+export {
+  buildOpeningInsertsNm,
+  buildWallSegmentsNm,
+  computeLevelBoundsNm,
+  type LevelBoundsNm,
+  type OpeningInsertNm,
+  type WallBoxSegmentNm,
+} from "./wallMesh";

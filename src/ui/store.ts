@@ -24,6 +24,7 @@ import {
 } from "../editor2d/viewport";
 
 export type EditorTool = "select" | "wall" | "door" | "window" | "pan";
+export type ViewMode = "2d" | "split" | "3d";
 
 export type Selection =
   | { kind: "wall"; id: string }
@@ -65,6 +66,7 @@ export interface EditorState {
   project: Project;
   activeLevelId: string;
   tool: EditorTool;
+  viewMode: ViewMode;
   selection: Selection;
   viewport: Viewport;
   snapEnabled: boolean;
@@ -77,6 +79,7 @@ export interface EditorState {
   storageReady: boolean;
 
   setTool: (tool: EditorTool) => void;
+  setViewMode: (mode: ViewMode) => void;
   setSelection: (selection: Selection) => void;
   setViewport: (viewport: Viewport) => void;
   panBy: (dx: number, dy: number) => void;
@@ -153,6 +156,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     project: history.state,
     activeLevelId: history.state.levels[0]!.id,
     tool: "wall",
+    viewMode: "2d",
     selection: null,
     viewport: createInitialViewport(1200, 720),
     snapEnabled: true,
@@ -165,6 +169,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     storageReady: false,
 
     setTool: (tool) => set({ tool, statusMessage: null }),
+    setViewMode: (viewMode) => set({ viewMode }),
     setSelection: (selection) => set({ selection }),
     setViewport: (viewport) => set({ viewport }),
     panBy: (dx, dy) =>
@@ -272,7 +277,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
           const loaded = await storage.loadProject(lastId);
           if (loaded) {
             replaceActiveProject(loaded, set);
-            set({ storageReady: true, saveStatus: "saved", saveError: null });
+            const hasWalls = loaded.levels.some((l) => l.walls.length > 0);
+            set({
+              storageReady: true,
+              saveStatus: "saved",
+              saveError: null,
+              viewMode: hasWalls ? "split" : "2d",
+            });
             return;
           }
         }
@@ -282,7 +293,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
           if (first) {
             replaceActiveProject(first, set);
             await storage.setSetting(LAST_PROJECT_SETTING_KEY, first.id);
-            set({ storageReady: true, saveStatus: "saved", saveError: null });
+            const hasWalls = first.levels.some((l) => l.walls.length > 0);
+            set({
+              storageReady: true,
+              saveStatus: "saved",
+              saveError: null,
+              viewMode: hasWalls ? "split" : "2d",
+            });
             return;
           }
         }

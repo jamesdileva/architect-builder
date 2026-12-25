@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { FloorPlanCanvas } from "../editor2d/FloorPlanCanvas";
 import { OpeningInspector } from "./OpeningInspector";
 import { ProjectDialog } from "./ProjectDialog";
 import { useEditorStore } from "./store";
+
+const Scene3D = lazy(() => import("../viewer3d/Scene3D"));
 
 export function App() {
   const [projectsOpen, setProjectsOpen] = useState(false);
 
   const project = useEditorStore((s) => s.project);
   const tool = useEditorStore((s) => s.tool);
+  const viewMode = useEditorStore((s) => s.viewMode);
   const selection = useEditorStore((s) => s.selection);
   const snapEnabled = useEditorStore((s) => s.snapEnabled);
   const canUndo = useEditorStore((s) => s.canUndo);
@@ -18,6 +21,7 @@ export function App() {
   const saveError = useEditorStore((s) => s.saveError);
 
   const setTool = useEditorStore((s) => s.setTool);
+  const setViewMode = useEditorStore((s) => s.setViewMode);
   const toggleSnap = useEditorStore((s) => s.toggleSnap);
   const setDisplayUnit = useEditorStore((s) => s.setDisplayUnit);
   const undo = useEditorStore((s) => s.undo);
@@ -237,6 +241,33 @@ export function App() {
           </button>
         </div>
 
+        <div className="toolbar-group" role="group" aria-label="View Mode">
+          <button
+            type="button"
+            className={viewMode === "2d" ? "tool-btn active" : "tool-btn"}
+            onClick={() => setViewMode("2d")}
+            title="2D floor plan only"
+          >
+            2D
+          </button>
+          <button
+            type="button"
+            className={viewMode === "split" ? "tool-btn active" : "tool-btn"}
+            onClick={() => setViewMode("split")}
+            title="Side-by-side 2D and 3D view"
+          >
+            Split
+          </button>
+          <button
+            type="button"
+            className={viewMode === "3d" ? "tool-btn active" : "tool-btn"}
+            onClick={() => setViewMode("3d")}
+            title="3D view only"
+          >
+            3D
+          </button>
+        </div>
+
         <div className="header-right">
           {saveLabel && (
             <span
@@ -263,9 +294,20 @@ export function App() {
         )}
       </header>
 
-      <main className="app-canvas" aria-label="Floor plan canvas">
-        <FloorPlanCanvas />
-        <OpeningInspector />
+      <main className={`app-canvas mode-${viewMode}`} aria-label="Floor plan workspace">
+        {viewMode !== "3d" && (
+          <section className="pane-2d">
+            <FloorPlanCanvas />
+            <OpeningInspector />
+          </section>
+        )}
+        {viewMode !== "2d" && (
+          <section className="pane-3d">
+            <Suspense fallback={<div className="viewer3d-loading">Loading 3D view…</div>}>
+              <Scene3D />
+            </Suspense>
+          </section>
+        )}
       </main>
 
       {projectsOpen && <ProjectDialog onClose={() => setProjectsOpen(false)} />}
