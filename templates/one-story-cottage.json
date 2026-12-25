@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "template-one-story-cottage",
   "name": "1-Story Cottage",
   "displayUnit": "imperial",
@@ -121,7 +121,8 @@
         { "id": "r-living", "name": "Living & Kitchen", "anchorX": 2438400000, "anchorY": 3048000000 },
         { "id": "r-bed", "name": "Bedroom", "anchorX": 6705600000, "anchorY": 1828800000 },
         { "id": "r-bath", "name": "Bath", "anchorX": 6705600000, "anchorY": 4876800000 }
-      ]
+      ],
+      "stairs": []
     }
   ]
 }

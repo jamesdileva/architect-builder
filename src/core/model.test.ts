@@ -31,6 +31,7 @@ describe("model factories and invariants", () => {
       walls: [],
       openings: [],
       rooms: [],
+      stairs: [],
     });
     expect(Number.isSafeInteger(DEFAULT_LEVEL_HEIGHT_NM)).toBe(true);
     expect(Number.isSafeInteger(DEFAULT_WALL_THICKNESS_NM)).toBe(true);

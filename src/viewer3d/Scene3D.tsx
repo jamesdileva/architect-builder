@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Canvas } from "@react-three/fiber";
-import { computeLevelBoundsNm } from "../core";
+import { collectLevelCutoutsNm, computeLevelBoundsNm } from "../core";
 import { nmToMeters, type Vec3 } from "./coords";
 import { LevelMeshes } from "./LevelMeshes";
 import { OrbitCamera } from "./OrbitCamera";
@@ -55,6 +55,7 @@ export default function Scene3D() {
   const selectedWallId = selection?.kind === "wall" ? selection.id : null;
   const selectedOpeningId =
     selection?.kind === "opening" ? selection.id : null;
+  const selectedStairId = selection?.kind === "stair" ? selection.id : null;
 
   const hasWalls = project.levels.some((l) => l.walls.length > 0);
 
@@ -84,16 +85,21 @@ export default function Scene3D() {
         {/* Subtle reference ground grid at y = 0 */}
         <gridHelper args={[40, 40, "#cbd5e1", "#dde4ec"]} position={[0, -0.002, 0]} />
 
-        {project.levels.map((level) => (
-          <LevelMeshes
-            key={level.id}
-            level={level}
-            selectedWallId={level.id === activeLevelId ? selectedWallId : null}
-            selectedOpeningId={
-              level.id === activeLevelId ? selectedOpeningId : null
-            }
-          />
-        ))}
+        {project.levels.map((level) => {
+          const cutouts = collectLevelCutoutsNm(project, level.id);
+          return (
+            <LevelMeshes
+              key={level.id}
+              level={level}
+              cutouts={cutouts}
+              selectedWallId={level.id === activeLevelId ? selectedWallId : null}
+              selectedOpeningId={
+                level.id === activeLevelId ? selectedOpeningId : null
+              }
+              selectedStairId={level.id === activeLevelId ? selectedStairId : null}
+            />
+          );
+        })}
 
         <OrbitCamera
           resetSignal={resetSignal}

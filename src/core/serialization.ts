@@ -11,6 +11,9 @@ import {
   type OpeningType,
   type Project,
   type RoomMeta,
+  type Stair,
+  type StairKind,
+  type StairTurn,
   type Wall,
 } from "./model";
 
@@ -26,6 +29,8 @@ const VALID_DOOR_SWINGS = new Set<string>([
   "out-left",
   "out-right",
 ]);
+const VALID_STAIR_KINDS = new Set<string>(["straight", "l", "u"]);
+const VALID_STAIR_TURNS = new Set<string>(["left", "right"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -217,6 +222,93 @@ function validateRoomMeta(
   };
 }
 
+function validateStair(
+  raw: unknown,
+  context: string,
+): ValidationResult<Stair> {
+  if (!isRecord(raw)) {
+    return { ok: false, error: `${context} must be an object` };
+  }
+  const id = readNonEmptyString(raw, "id", context);
+  if (!id.ok) return id;
+  if (typeof raw.kind !== "string" || !VALID_STAIR_KINDS.has(raw.kind)) {
+    return { ok: false, error: `${context}.kind must be "straight", "l", or "u"` };
+  }
+  const x = readSafeIntNm(raw, "x", context);
+  if (!x.ok) return x;
+  const y = readSafeIntNm(raw, "y", context);
+  if (!y.ok) return y;
+  if (typeof raw.rotationDeg !== "number" || !Number.isFinite(raw.rotationDeg)) {
+    return { ok: false, error: `${context}.rotationDeg must be a finite number` };
+  }
+  const width = readSafeIntNm(raw, "width", context, { positive: true });
+  if (!width.ok) return width;
+  const totalRise = readSafeIntNm(raw, "totalRise", context, { positive: true });
+  if (!totalRise.ok) return totalRise;
+  if (
+    typeof raw.riserCount !== "number" ||
+    !Number.isInteger(raw.riserCount) ||
+    raw.riserCount < 2
+  ) {
+    return { ok: false, error: `${context}.riserCount must be an integer >= 2` };
+  }
+  const treadRun = readSafeIntNm(raw, "treadRun", context, { positive: true });
+  if (!treadRun.ok) return treadRun;
+  if (typeof raw.turn !== "string" || !VALID_STAIR_TURNS.has(raw.turn)) {
+    return { ok: false, error: `${context}.turn must be "left" or "right"` };
+  }
+
+  let firstFlightRisers: number | undefined;
+  if (raw.firstFlightRisers !== undefined) {
+    if (
+      typeof raw.firstFlightRisers !== "number" ||
+      !Number.isInteger(raw.firstFlightRisers) ||
+      raw.firstFlightRisers < 1 ||
+      raw.firstFlightRisers >= raw.riserCount
+    ) {
+      return {
+        ok: false,
+        error: `${context}.firstFlightRisers must be between 1 and riserCount - 1`,
+      };
+    }
+    firstFlightRisers = raw.firstFlightRisers;
+  }
+
+  let landingGap: number | undefined;
+  if (raw.landingGap !== undefined) {
+    const gap = readSafeIntNm(raw, "landingGap", context, { nonNegative: true });
+    if (!gap.ok) return gap;
+    landingGap = gap.value;
+  }
+
+  let targetLevelId: string | undefined;
+  if (raw.targetLevelId !== undefined) {
+    if (typeof raw.targetLevelId !== "string" || raw.targetLevelId.trim().length === 0) {
+      return { ok: false, error: `${context}.targetLevelId must be a non-empty string` };
+    }
+    targetLevelId = raw.targetLevelId;
+  }
+
+  return {
+    ok: true,
+    value: {
+      id: id.value,
+      kind: raw.kind as StairKind,
+      x: x.value,
+      y: y.value,
+      rotationDeg: raw.rotationDeg,
+      width: width.value,
+      totalRise: totalRise.value,
+      riserCount: raw.riserCount,
+      treadRun: treadRun.value,
+      turn: raw.turn as StairTurn,
+      ...(firstFlightRisers !== undefined ? { firstFlightRisers } : {}),
+      ...(landingGap !== undefined ? { landingGap } : {}),
+      ...(targetLevelId !== undefined ? { targetLevelId } : {}),
+    },
+  };
+}
+
 function validateLevel(
   raw: unknown,
   index: number,
@@ -297,6 +389,24 @@ function validateLevel(
     rooms.push(room.value);
   }
 
+  if (!Array.isArray(raw.stairs)) {
+    return { ok: false, error: `${ctx}.stairs must be an array` };
+  }
+  const stairs: Stair[] = [];
+  const stairIds = new Set<string>();
+  for (let i = 0; i < raw.stairs.length; i++) {
+    const stair = validateStair(raw.stairs[i], `${ctx}.stairs[${i}]`);
+    if (!stair.ok) return stair;
+    if (stairIds.has(stair.value.id)) {
+      return {
+        ok: false,
+        error: `${ctx} contains duplicate stair ID "${stair.value.id}"`,
+      };
+    }
+    stairIds.add(stair.value.id);
+    stairs.push(stair.value);
+  }
+
   return {
     ok: true,
     value: {
@@ -308,6 +418,7 @@ function validateLevel(
       walls,
       openings,
       rooms,
+      stairs,
     },
   };
 }
@@ -357,6 +468,18 @@ export function validateProject(raw: unknown): ValidationResult<Project> {
     }
     levelIds.add(level.value.id);
     levels.push(level.value);
+  }
+
+  // Verify any stair targetLevelId references an existing level in this project.
+  for (const level of levels) {
+    for (const stair of level.stairs) {
+      if (stair.targetLevelId !== undefined && !levelIds.has(stair.targetLevelId)) {
+        return {
+          ok: false,
+          error: `Stair "${stair.id}" references missing targetLevelId "${stair.targetLevelId}"`,
+        };
+      }
+    }
   }
 
   return {
@@ -420,6 +543,22 @@ const MIGRATIONS: Record<number, MigrationFn> = {
           ? data.displayUnit
           : "imperial",
       levels,
+    };
+  },
+  // v1 -> v2: add stairs array to every level.
+  1: (data) => {
+    const rawLevels = Array.isArray(data.levels) ? data.levels : [];
+    return {
+      ...data,
+      schemaVersion: 2,
+      levels: rawLevels.map((lvl) =>
+        isRecord(lvl)
+          ? {
+              ...lvl,
+              stairs: Array.isArray(lvl.stairs) ? lvl.stairs : [],
+            }
+          : lvl,
+      ),
     };
   },
 };

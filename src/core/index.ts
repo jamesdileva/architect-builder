@@ -24,6 +24,9 @@ export {
   type OpeningType,
   type Project,
   type RoomMeta,
+  type Stair,
+  type StairKind,
+  type StairTurn,
   type Wall,
 } from "./model";
 
@@ -115,3 +118,16 @@ export {
   signedPolygonAreaSqM,
   type DetectedRoom,
 } from "./rooms";
+
+export {
+  DEFAULT_STAIR_LANDING_GAP_NM,
+  DEFAULT_STAIR_RISER_COUNT,
+  DEFAULT_STAIR_TREAD_RUN_NM,
+  DEFAULT_STAIR_WIDTH_NM,
+  buildStairGeometryNm,
+  collectLevelCutoutsNm,
+  computeStairMetrics,
+  type StairBoxPolygon,
+  type StairGeometryNm,
+  type StairMetrics,
+} from "./stairs";

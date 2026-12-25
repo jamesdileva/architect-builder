@@ -1,6 +1,6 @@
 import { NM_PER_FOOT, NM_PER_INCH } from "./units";
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 /** Default floor-to-ceiling level height: 8' 0" (2,438,400,000 nm). */
 export const DEFAULT_LEVEL_HEIGHT_NM = 8 * NM_PER_FOOT;
@@ -47,6 +47,36 @@ export interface RoomMeta {
   anchorY: number;
 }
 
+export type StairKind = "straight" | "l" | "u";
+
+export type StairTurn = "left" | "right";
+
+export interface Stair {
+  id: string;
+  kind: StairKind;
+  /** Start corner/origin of the first flight in integer nm. */
+  x: number;
+  y: number;
+  /** Heading angle in degrees (0 = +X, 90 = +Y in plan space). */
+  rotationDeg: number;
+  /** Width of each flight in integer nm. */
+  width: number;
+  /** Total vertical rise from base level floor to landing/upper floor in integer nm. */
+  totalRise: number;
+  /** Total number of vertical risers (>= 2). */
+  riserCount: number;
+  /** Horizontal tread depth / run per step in integer nm. */
+  treadRun: number;
+  /** Turn direction used for L and U stairs. */
+  turn: StairTurn;
+  /** Risers in the first flight (used for L and U stairs). */
+  firstFlightRisers?: number;
+  /** Clear horizontal gap between parallel flights of a U stair in integer nm. */
+  landingGap?: number;
+  /** Optional upper level ID whose floor receives the stairwell cut-out. */
+  targetLevelId?: string;
+}
+
 export interface Level {
   id: string;
   name: string;
@@ -56,6 +86,7 @@ export interface Level {
   walls: Wall[];
   openings: Opening[];
   rooms: RoomMeta[];
+  stairs: Stair[];
 }
 
 export interface Project {
@@ -146,6 +177,7 @@ export function createLevel(options: CreateLevelOptions): Level {
     walls: [],
     openings: [],
     rooms: [],
+    stairs: [],
   };
 }
 

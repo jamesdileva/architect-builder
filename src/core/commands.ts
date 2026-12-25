@@ -15,6 +15,9 @@ import {
   type Opening,
   type OpeningType,
   type Project,
+  type Stair,
+  type StairKind,
+  type StairTurn,
   type Wall,
 } from "./model";
 import {
@@ -131,7 +134,30 @@ export type Command =
       nodes: Node[];
       walls: Wall[];
       openings: Opening[];
-    };
+    }
+  | {
+      type: "addStair";
+      levelId: string;
+      stair: Stair;
+    }
+  | {
+      type: "updateStair";
+      levelId: string;
+      stairId: string;
+      x?: number;
+      y?: number;
+      rotationDeg?: number;
+      kind?: StairKind;
+      turn?: StairTurn;
+      width?: number;
+      totalRise?: number;
+      riserCount?: number;
+      treadRun?: number;
+      firstFlightRisers?: number | null;
+      landingGap?: number | null;
+      targetLevelId?: string | null;
+    }
+  | { type: "deleteStair"; levelId: string; stairId: string };
 
 export interface HistoryEntry {
   label: string;
@@ -220,6 +246,12 @@ function defaultLabelFor(command: Command): string {
       return "Rename room";
     case "pasteSubgraph":
       return "Paste";
+    case "addStair":
+      return "Add stair";
+    case "updateStair":
+      return "Update stair";
+    case "deleteStair":
+      return "Delete stair";
   }
 }
 
@@ -421,6 +453,14 @@ function mutateDraft(draft: Project, command: Command): void {
         throw new CommandValidationError(`Level "${command.levelId}" not found`);
       }
       draft.levels.splice(index, 1);
+      // Clear dangling stairwell targetLevelId references pointing to the deleted level.
+      for (const lvl of draft.levels) {
+        for (const stair of lvl.stairs) {
+          if (stair.targetLevelId === command.levelId) {
+            delete stair.targetLevelId;
+          }
+        }
+      }
       return;
     }
     case "addNode": {
@@ -791,6 +831,146 @@ function mutateDraft(draft: Project, command: Command): void {
         }
         level.openings.push({ ...o });
       }
+      return;
+    }
+    case "addStair": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      const s = command.stair;
+      if (level.stairs.some((existing) => existing.id === s.id)) {
+        throw new CommandValidationError(`Stair "${s.id}" already exists`);
+      }
+      assertCoordNm(s.x, "Stair x");
+      assertCoordNm(s.y, "Stair y");
+      assertPositiveIntNm(s.width, "Stair width");
+      assertPositiveIntNm(s.totalRise, "Stair total rise");
+      assertPositiveIntNm(s.treadRun, "Stair tread run");
+      if (!Number.isInteger(s.riserCount) || s.riserCount < 2) {
+        throw new CommandValidationError("Stair riser count must be at least 2");
+      }
+      if (!Number.isFinite(s.rotationDeg)) {
+        throw new CommandValidationError("Stair rotation must be finite");
+      }
+      if (s.targetLevelId !== undefined) {
+        if (!draft.levels.some((l) => l.id === s.targetLevelId)) {
+          throw new CommandValidationError(
+            `Target level "${s.targetLevelId}" not found`,
+          );
+        }
+      }
+      if (s.landingGap !== undefined) {
+        if (!isSafeIntNm(s.landingGap) || s.landingGap < 0) {
+          throw new CommandValidationError(
+            "Stair landing gap must be a non-negative integer",
+          );
+        }
+      }
+      if (s.firstFlightRisers !== undefined) {
+        if (
+          !Number.isInteger(s.firstFlightRisers) ||
+          s.firstFlightRisers < 1 ||
+          s.firstFlightRisers >= s.riserCount
+        ) {
+          throw new CommandValidationError(
+            "First flight risers must be between 1 and riserCount - 1",
+          );
+        }
+      }
+      level.stairs.push({ ...s });
+      return;
+    }
+    case "updateStair": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      const stair = level.stairs.find((s) => s.id === command.stairId);
+      if (!stair) {
+        throw new CommandValidationError(`Stair "${command.stairId}" not found`);
+      }
+      if (command.x !== undefined) {
+        assertCoordNm(command.x, "Stair x");
+        stair.x = command.x;
+      }
+      if (command.y !== undefined) {
+        assertCoordNm(command.y, "Stair y");
+        stair.y = command.y;
+      }
+      if (command.rotationDeg !== undefined) {
+        if (!Number.isFinite(command.rotationDeg)) {
+          throw new CommandValidationError("Stair rotation must be finite");
+        }
+        stair.rotationDeg = ((command.rotationDeg % 360) + 360) % 360;
+      }
+      if (command.kind !== undefined) {
+        stair.kind = command.kind;
+      }
+      if (command.turn !== undefined) {
+        stair.turn = command.turn;
+      }
+      if (command.width !== undefined) {
+        assertPositiveIntNm(command.width, "Stair width");
+        stair.width = command.width;
+      }
+      if (command.totalRise !== undefined) {
+        assertPositiveIntNm(command.totalRise, "Stair total rise");
+        stair.totalRise = command.totalRise;
+      }
+      if (command.treadRun !== undefined) {
+        assertPositiveIntNm(command.treadRun, "Stair tread run");
+        stair.treadRun = command.treadRun;
+      }
+      if (command.riserCount !== undefined) {
+        if (!Number.isInteger(command.riserCount) || command.riserCount < 2) {
+          throw new CommandValidationError("Stair riser count must be at least 2");
+        }
+        stair.riserCount = command.riserCount;
+        if (
+          stair.firstFlightRisers !== undefined &&
+          stair.firstFlightRisers >= stair.riserCount
+        ) {
+          stair.firstFlightRisers = Math.max(1, stair.riserCount - 1);
+        }
+      }
+      if (command.firstFlightRisers === null) {
+        delete stair.firstFlightRisers;
+      } else if (command.firstFlightRisers !== undefined) {
+        if (
+          !Number.isInteger(command.firstFlightRisers) ||
+          command.firstFlightRisers < 1 ||
+          command.firstFlightRisers >= stair.riserCount
+        ) {
+          throw new CommandValidationError(
+            "First flight risers must be between 1 and riserCount - 1",
+          );
+        }
+        stair.firstFlightRisers = command.firstFlightRisers;
+      }
+      if (command.landingGap === null) {
+        delete stair.landingGap;
+      } else if (command.landingGap !== undefined) {
+        if (!isSafeIntNm(command.landingGap) || command.landingGap < 0) {
+          throw new CommandValidationError(
+            "Stair landing gap must be a non-negative integer",
+          );
+        }
+        stair.landingGap = command.landingGap;
+      }
+      if (command.targetLevelId === null) {
+        delete stair.targetLevelId;
+      } else if (command.targetLevelId !== undefined) {
+        if (!draft.levels.some((l) => l.id === command.targetLevelId)) {
+          throw new CommandValidationError(
+            `Target level "${command.targetLevelId}" not found`,
+          );
+        }
+        stair.targetLevelId = command.targetLevelId;
+      }
+      return;
+    }
+    case "deleteStair": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      const index = level.stairs.findIndex((s) => s.id === command.stairId);
+      if (index === -1) {
+        throw new CommandValidationError(`Stair "${command.stairId}" not found`);
+      }
+      level.stairs.splice(index, 1);
       return;
     }
   }

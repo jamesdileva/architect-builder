@@ -29,7 +29,7 @@ import {
   type Viewport,
 } from "../editor2d/viewport";
 
-export type EditorTool = "select" | "wall" | "door" | "window" | "pan";
+export type EditorTool = "select" | "wall" | "door" | "window" | "stair" | "pan";
 export type ViewMode = "2d" | "split" | "3d";
 
 export type Selection =
@@ -37,6 +37,7 @@ export type Selection =
   | { kind: "node"; id: string }
   | { kind: "opening"; id: string }
   | { kind: "room"; key: string }
+  | { kind: "stair"; id: string }
   | null;
 
 interface ClipboardPayload {
@@ -331,11 +332,17 @@ export const useEditorStore = create<EditorState>((set, get) => {
                 levelId: activeLevelId,
                 nodeId: selection.id,
               })
-            : execute({
-                type: "deleteOpening",
-                levelId: activeLevelId,
-                openingId: selection.id,
-              });
+            : selection.kind === "opening"
+              ? execute({
+                  type: "deleteOpening",
+                  levelId: activeLevelId,
+                  openingId: selection.id,
+                })
+              : execute({
+                  type: "deleteStair",
+                  levelId: activeLevelId,
+                  stairId: selection.id,
+                });
       if (result.ok) {
         set({ selection: null });
       }

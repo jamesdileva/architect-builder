@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "template-two-story-home",
   "name": "2-Story Home",
   "displayUnit": "imperial",
@@ -94,7 +94,8 @@
         { "id": "l1-r-living", "name": "Living Room", "anchorX": 1828800000, "anchorY": 3048000000 },
         { "id": "l1-r-kitchen", "name": "Kitchen", "anchorX": 5486400000, "anchorY": 1524000000 },
         { "id": "l1-r-dining", "name": "Dining", "anchorX": 5486400000, "anchorY": 4572000000 }
-      ]
+      ],
+      "stairs": []
     },
     {
       "id": "lvl-2",
@@ -185,7 +186,8 @@
         { "id": "l2-r-primary", "name": "Primary Bedroom", "anchorX": 1828800000, "anchorY": 3048000000 },
         { "id": "l2-r-bed2", "name": "Bedroom 2", "anchorX": 5486400000, "anchorY": 1828800000 },
         { "id": "l2-r-bath", "name": "Bath", "anchorX": 5486400000, "anchorY": 4876800000 }
-      ]
+      ],
+      "stairs": []
     }
   ]
 }

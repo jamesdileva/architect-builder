@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo } from "react";
 import * as THREE from "three";
 import {
   buildOpeningInsertsNm,
+  buildStairGeometryNm,
   buildWallSegmentsNm,
   computeLevelBoundsNm,
   detectRooms,
@@ -9,13 +10,16 @@ import {
   NM_PER_FOOT,
   type Level,
   type Node,
+  type Point2D,
 } from "../core";
 import { nmToMeters, wallRotationY } from "./coords";
 
 interface LevelMeshesProps {
   level: Level;
+  cutouts: ReadonlyArray<ReadonlyArray<Point2D>>;
   selectedWallId: string | null;
   selectedOpeningId: string | null;
+  selectedStairId: string | null;
 }
 
 const SLAB_THICKNESS_M = 0.14;
@@ -31,8 +35,10 @@ const FRAME_THICKNESS_M = 0.045;
  */
 export const LevelMeshes = memo(function LevelMeshes({
   level,
+  cutouts,
   selectedWallId,
   selectedOpeningId,
+  selectedStairId,
 }: LevelMeshesProps) {
   const group = useMemo(() => {
     const root = new THREE.Group();
@@ -84,21 +90,44 @@ export const LevelMeshes = memo(function LevelMeshes({
       metalness: 0.2,
     });
 
-    // Build solid floor slab beneath the level footprint (room floors come in Sprint 6).
+    // Build solid floor slab beneath the level footprint, with stairwell cut-out holes.
     const bounds = computeLevelBoundsNm(level, SLAB_PADDING_NM);
+    const makePlanPath = (loop: ReadonlyArray<Point2D>) => {
+      const path = new THREE.Path();
+      path.moveTo(nmToMeters(loop[0]!.x), -nmToMeters(loop[0]!.y));
+      for (let i = 1; i < loop.length; i++) {
+        path.lineTo(nmToMeters(loop[i]!.x), -nmToMeters(loop[i]!.y));
+      }
+      path.closePath();
+      return path;
+    };
+
     if (bounds && level.walls.length > 0) {
-      const widthM = Math.max(0.5, nmToMeters(bounds.maxX - bounds.minX));
-      const depthM = Math.max(0.5, nmToMeters(bounds.maxY - bounds.minY));
-      const centerX = nmToMeters((bounds.minX + bounds.maxX) / 2);
-      const centerZ = nmToMeters((bounds.minY + bounds.maxY) / 2);
-      const slabGeo = new THREE.BoxGeometry(widthM, SLAB_THICKNESS_M, depthM);
+      const slabShape = new THREE.Shape();
+      slabShape.moveTo(nmToMeters(bounds.minX), -nmToMeters(bounds.minY));
+      slabShape.lineTo(nmToMeters(bounds.maxX), -nmToMeters(bounds.minY));
+      slabShape.lineTo(nmToMeters(bounds.maxX), -nmToMeters(bounds.maxY));
+      slabShape.lineTo(nmToMeters(bounds.minX), -nmToMeters(bounds.maxY));
+      slabShape.closePath();
+
+      for (const cutout of cutouts) {
+        if (cutout.length >= 3) {
+          slabShape.holes.push(makePlanPath(cutout));
+        }
+      }
+
+      const slabGeo = new THREE.ExtrudeGeometry(slabShape, {
+        depth: SLAB_THICKNESS_M,
+        bevelEnabled: false,
+      });
       const slab = new THREE.Mesh(slabGeo, floorMat);
-      slab.position.set(centerX, elevationM - SLAB_THICKNESS_M / 2, centerZ);
+      slab.rotation.x = -Math.PI / 2;
+      slab.position.set(0, elevationM - SLAB_THICKNESS_M, 0);
       slab.receiveShadow = true;
       root.add(slab);
     }
 
-    // Derived room floors using THREE.Shape + hole cutouts (matches L-shapes & nested rooms).
+    // Derived room floors using THREE.Shape + hole cutouts (matches L-shapes, nested rooms, & stairwells).
     const roomFloorMat = new THREE.MeshStandardMaterial({
       color: 0xf1ece1,
       roughness: 0.9,
@@ -119,15 +148,14 @@ export const LevelMeshes = memo(function LevelMeshes({
       shape.closePath();
 
       for (const hole of room.holes) {
-        if (hole.length < 3) continue;
-        const holePath = new THREE.Path();
-        holePath.moveTo(nmToMeters(hole[0]!.x), -nmToMeters(hole[0]!.y));
-        for (let i = 1; i < hole.length; i++) {
-          const pt = hole[i]!;
-          holePath.lineTo(nmToMeters(pt.x), -nmToMeters(pt.y));
+        if (hole.length >= 3) {
+          shape.holes.push(makePlanPath(hole));
         }
-        holePath.closePath();
-        shape.holes.push(holePath);
+      }
+      for (const cutout of cutouts) {
+        if (cutout.length >= 3) {
+          shape.holes.push(makePlanPath(cutout));
+        }
       }
 
       const geo = new THREE.ShapeGeometry(shape);
@@ -285,8 +313,46 @@ export const LevelMeshes = memo(function LevelMeshes({
       root.add(cyl);
     }
 
+    // Render stairs (treads and landings rising from elevation to elevation + totalRise).
+    const stairMat = new THREE.MeshStandardMaterial({
+      color: 0xb08968,
+      roughness: 0.72,
+      metalness: 0.04,
+    });
+    const selectedStairMat = new THREE.MeshStandardMaterial({
+      color: 0x3b82f6,
+      roughness: 0.55,
+      metalness: 0.08,
+    });
+    for (const stair of level.stairs) {
+      const geom = buildStairGeometryNm(stair);
+      const mat = stair.id === selectedStairId ? selectedStairMat : stairMat;
+      for (const box of [...geom.treads, ...geom.landings]) {
+        if (box.polygon.length < 3) continue;
+        const depthM = nmToMeters(box.yTopNm - box.yBottomNm);
+        if (depthM <= 0) continue;
+        const shape = new THREE.Shape();
+        shape.moveTo(nmToMeters(box.polygon[0]!.x), -nmToMeters(box.polygon[0]!.y));
+        for (let i = 1; i < box.polygon.length; i++) {
+          const pt = box.polygon[i]!;
+          shape.lineTo(nmToMeters(pt.x), -nmToMeters(pt.y));
+        }
+        shape.closePath();
+        const geo = new THREE.ExtrudeGeometry(shape, {
+          depth: depthM,
+          bevelEnabled: false,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.y = elevationM + nmToMeters(box.yBottomNm);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        root.add(mesh);
+      }
+    }
+
     return root;
-  }, [level, selectedWallId, selectedOpeningId]);
+  }, [level, cutouts, selectedWallId, selectedOpeningId, selectedStairId]);
 
   useEffect(() => {
     return () => {

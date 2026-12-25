@@ -6,6 +6,9 @@ import {
   DEFAULT_DOOR_SILL_NM,
   DEFAULT_DOOR_SWING,
   DEFAULT_DOOR_WIDTH_NM,
+  DEFAULT_STAIR_RISER_COUNT,
+  DEFAULT_STAIR_TREAD_RUN_NM,
+  DEFAULT_STAIR_WIDTH_NM,
   DEFAULT_WINDOW_HEIGHT_NM,
   DEFAULT_WINDOW_SILL_NM,
   DEFAULT_WINDOW_WIDTH_NM,
@@ -13,6 +16,8 @@ import {
   NM_PER_FOOT,
   NM_PER_INCH,
   NM_PER_METER,
+  buildStairGeometryNm,
+  collectLevelCutoutsNm,
   computeSnapPoint,
   computeWallPolygons,
   defaultGridStepNm,
@@ -30,6 +35,7 @@ import {
   type OpeningType,
   type Point2D,
   type SnapResult,
+  type Stair,
   type Wall,
 } from "../core";
 import { screenToWorld, worldToScreen } from "./viewport";
@@ -45,6 +51,12 @@ interface OpeningDragState {
   openingId: string;
   wallId: string;
   grabDeltaNm: number;
+}
+
+interface StairDragState {
+  stairId: string;
+  grabOffsetX: number;
+  grabOffsetY: number;
 }
 
 interface OpeningPreview {
@@ -91,6 +103,9 @@ export function FloorPlanCanvas() {
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [openingDragState, setOpeningDragState] =
     useState<OpeningDragState | null>(null);
+  const [stairDragState, setStairDragState] = useState<StairDragState | null>(
+    null,
+  );
   const [liveSnap, setLiveSnap] = useState<SnapResult | null>(null);
 
   const project = useEditorStore((s) => s.project);
@@ -121,9 +136,13 @@ export function FloorPlanCanvas() {
     [level.nodes],
   );
 
-  // Derived view-only wall polygons and detected rooms (never stored on the model).
+  // Derived view-only wall polygons, detected rooms, and stairwell cut-outs on this level.
   const wallPolygons = useMemo(() => computeWallPolygons(level), [level]);
   const detectedRooms = useMemo(() => detectRooms(level), [level]);
+  const levelCutouts = useMemo(
+    () => collectLevelCutoutsNm(project, level.id),
+    [project, level.id],
+  );
 
   // Keep canvas sized to its container.
   useEffect(() => {
@@ -193,6 +212,11 @@ export function FloorPlanCanvas() {
           setOpeningDragState(null);
           return;
         }
+        if (stairDragState) {
+          cancelBatch();
+          setStairDragState(null);
+          return;
+        }
         if (typedLength.length > 0) {
           setTypedLength("");
           lengthInputRef.current?.blur();
@@ -251,6 +275,7 @@ export function FloorPlanCanvas() {
     typedLength,
     dragState,
     openingDragState,
+    stairDragState,
     cancelBatch,
     setSelection,
   ]);
@@ -525,6 +550,39 @@ export function FloorPlanCanvas() {
       return;
     }
 
+    if (tool === "stair") {
+      const snap = computeSnappedFromScreen(pointer);
+      const upperLevel = project.levels.find(
+        (l) => l.id !== level.id && l.elevation > level.elevation,
+      );
+      const totalRise = upperLevel
+        ? upperLevel.elevation - level.elevation
+        : level.height;
+      const stairId = generateId("stair");
+      const newStair: Stair = {
+        id: stairId,
+        kind: "straight",
+        x: snap.x,
+        y: snap.y,
+        rotationDeg: 0,
+        width: DEFAULT_STAIR_WIDTH_NM,
+        totalRise,
+        riserCount: DEFAULT_STAIR_RISER_COUNT,
+        treadRun: DEFAULT_STAIR_TREAD_RUN_NM,
+        turn: "right",
+        ...(upperLevel ? { targetLevelId: upperLevel.id } : {}),
+      };
+      const res = execute({
+        type: "addStair",
+        levelId: level.id,
+        stair: newStair,
+      });
+      if (res.ok) {
+        setSelection({ kind: "stair", id: stairId });
+      }
+      return;
+    }
+
     if (tool === "door" || tool === "window") {
       if (!openingPreview) {
         setStatusMessage(`Hover over a wall to place a ${tool}`);
@@ -635,6 +693,28 @@ export function FloorPlanCanvas() {
       return;
     }
 
+    if (stairDragState) {
+      const world = screenToWorld(pointer, viewport);
+      const rawX = world.x - stairDragState.grabOffsetX;
+      const rawY = world.y - stairDragState.grabOffsetY;
+      const nextX =
+        !snapEnabled || altPressed
+          ? Math.round(rawX)
+          : Math.round(rawX / gridStepNm) * gridStepNm;
+      const nextY =
+        !snapEnabled || altPressed
+          ? Math.round(rawY)
+          : Math.round(rawY / gridStepNm) * gridStepNm;
+      execute({
+        type: "updateStair",
+        levelId: level.id,
+        stairId: stairDragState.stairId,
+        x: nextX,
+        y: nextY,
+      });
+      return;
+    }
+
     if (openingDragState) {
       const opening = level.openings.find(
         (o) => o.id === openingDragState.openingId,
@@ -709,6 +789,33 @@ export function FloorPlanCanvas() {
       commitBatch();
       setOpeningDragState(null);
     }
+    if (stairDragState) {
+      commitBatch();
+      setStairDragState(null);
+    }
+  };
+
+  const handleStairMouseDown = (
+    e: Konva.KonvaEventObject<MouseEvent>,
+    stair: Stair,
+  ) => {
+    if (tool !== "select" || spacePressed || e.evt.button !== 0) {
+      return;
+    }
+    e.cancelBubble = true;
+    setSelection({ kind: "stair", id: stair.id });
+    const stage = e.target.getStage();
+    const pointer = stage?.getPointerPosition();
+    if (!pointer) {
+      return;
+    }
+    const world = screenToWorld(pointer, viewport);
+    beginBatch("Move stair");
+    setStairDragState({
+      stairId: stair.id,
+      grabOffsetX: world.x - stair.x,
+      grabOffsetY: world.y - stair.y,
+    });
   };
 
   const handleOpeningMouseDown = (
@@ -879,7 +986,7 @@ export function FloorPlanCanvas() {
     ? "grabbing"
     : tool === "pan" || spacePressed
       ? "grab"
-      : tool === "wall" || tool === "door" || tool === "window"
+      : tool === "wall" || tool === "door" || tool === "window" || tool === "stair"
         ? "crosshair"
         : "default";
 
@@ -1025,6 +1132,83 @@ export function FloorPlanCanvas() {
                     offsetY={-1}
                   />
                 </Group>
+              </Group>
+            );
+          })}
+
+          {/* Stairwell cut-outs targeting this upper level */}
+          {levelCutouts.map((cutout, idx) => {
+            const flat = cutout.flatMap((pt) => {
+              const s = worldToScreen(pt, viewport);
+              return [s.x, s.y];
+            });
+            return (
+              <Line
+                key={`cutout-${idx}`}
+                points={flat}
+                closed
+                fill="rgba(255, 255, 255, 0.85)"
+                stroke="#dc2626"
+                strokeWidth={1.5}
+                dash={[6, 4]}
+                listening={false}
+              />
+            );
+          })}
+
+          {/* Stairs on this level */}
+          {level.stairs.map((stair) => {
+            const geom = buildStairGeometryNm(stair);
+            const isSelected =
+              selection?.kind === "stair" && selection.id === stair.id;
+            const stroke = isSelected ? "#1d4ed8" : "#78350f";
+            const fill = isSelected
+              ? "rgba(147, 197, 253, 0.45)"
+              : "rgba(217, 160, 102, 0.32)";
+            const arrowPoints = geom.arrowPath.flatMap((pt) => {
+              const s = worldToScreen(pt, viewport);
+              return [s.x, s.y];
+            });
+            const labelAnchor = geom.arrowPath[0] ?? { x: stair.x, y: stair.y };
+            const sLabel = worldToScreen(labelAnchor, viewport);
+
+            return (
+              <Group
+                key={stair.id}
+                onMouseDown={(e) => handleStairMouseDown(e, stair)}
+              >
+                {[...geom.treads, ...geom.landings].map((box, idx) => {
+                  const pts = box.polygon.flatMap((pt) => {
+                    const s = worldToScreen(pt, viewport);
+                    return [s.x, s.y];
+                  });
+                  return (
+                    <Line
+                      key={idx}
+                      points={pts}
+                      closed
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={1}
+                    />
+                  );
+                })}
+                <Line
+                  points={arrowPoints}
+                  stroke={isSelected ? "#1d4ed8" : "#451a03"}
+                  strokeWidth={1.5}
+                  listening={false}
+                />
+                <Text
+                  x={sLabel.x + 6}
+                  y={sLabel.y + 6}
+                  text={`UP ${geom.metrics.riserCount}R`}
+                  fontSize={10}
+                  fontStyle="bold"
+                  fontFamily="Segoe UI, system-ui, sans-serif"
+                  fill={isSelected ? "#1d4ed8" : "#451a03"}
+                  listening={false}
+                />
               </Group>
             );
           })}
@@ -1384,7 +1568,9 @@ export function FloorPlanCanvas() {
             ? chainAnchor
               ? "Click next point or type length + Enter · Esc ends chain"
               : "Click to start drawing a wall · Alt bypasses snap"
-            : tool === "door" || tool === "window"
+            : tool === "stair"
+              ? "Click to place a stair (straight, L, or U in inspector)"
+              : tool === "door" || tool === "window"
               ? openingPreview
                 ? openingPreview.fits
                   ? `Click to place ${tool} · ${formatLength(openingPreview.width, displayUnit)} wide`

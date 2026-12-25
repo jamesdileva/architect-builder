@@ -53,7 +53,7 @@ describe("project serialization and validation", () => {
     expect(result).toEqual({ ok: true, value: project });
   });
 
-  it("migrates a legacy v0 project fixture cleanly to schemaVersion 1", () => {
+  it("migrates a legacy v0 project fixture cleanly to schemaVersion 2", () => {
     const legacyV0 = {
       schemaVersion: 0,
       id: "old-proj",
@@ -72,7 +72,7 @@ describe("project serialization and validation", () => {
     const result = migrateAndValidateProject(legacyV0);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.value.schemaVersion).toBe(1);
+      expect(result.value.schemaVersion).toBe(2);
       expect(result.value.displayUnit).toBe("imperial");
       expect(result.value.levels[0]?.id).toBe("lvl-1");
       expect(result.value.levels[0]?.name).toBe("Level 1");
@@ -83,7 +83,80 @@ describe("project serialization and validation", () => {
       );
       expect(result.value.levels[0]?.openings).toEqual([]);
       expect(result.value.levels[0]?.rooms).toEqual([]);
+      expect(result.value.levels[0]?.stairs).toEqual([]);
     }
+  });
+
+  it("migrates an old v1 project fixture cleanly to schemaVersion 2", () => {
+    const legacyV1 = {
+      schemaVersion: 1,
+      id: "v1-proj",
+      name: "V1 Plan",
+      displayUnit: "imperial",
+      levels: [
+        {
+          id: "lvl-1",
+          name: "Level 1",
+          elevation: 0,
+          height: DEFAULT_LEVEL_HEIGHT_NM,
+          nodes: [
+            { id: "n1", x: 0, y: 0 },
+            { id: "n2", x: 12 * NM_PER_FOOT, y: 0 },
+          ],
+          walls: [
+            {
+              id: "w1",
+              startNodeId: "n1",
+              endNodeId: "n2",
+              thickness: DEFAULT_WALL_THICKNESS_NM,
+            },
+          ],
+          openings: [],
+          rooms: [],
+        },
+      ],
+    };
+
+    const result = migrateAndValidateProject(legacyV1);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.schemaVersion).toBe(2);
+      expect(result.value.levels[0]?.stairs).toEqual([]);
+      expect(result.value.levels[0]?.walls).toHaveLength(1);
+    }
+  });
+
+  it("rejects invalid stair definitions and dangling targetLevelId", () => {
+    const badRisers = makeSampleProject();
+    badRisers.levels[0]!.stairs.push({
+      id: "st1",
+      kind: "straight",
+      x: 0,
+      y: 0,
+      rotationDeg: 0,
+      width: 3 * NM_PER_FOOT,
+      totalRise: 8 * NM_PER_FOOT,
+      riserCount: 1,
+      treadRun: 10 * NM_PER_INCH,
+      turn: "right",
+    });
+    expect(validateProject(badRisers).ok).toBe(false);
+
+    const badTarget = makeSampleProject();
+    badTarget.levels[0]!.stairs.push({
+      id: "st1",
+      kind: "straight",
+      x: 0,
+      y: 0,
+      rotationDeg: 0,
+      width: 3 * NM_PER_FOOT,
+      totalRise: 8 * NM_PER_FOOT,
+      riserCount: 14,
+      treadRun: 10 * NM_PER_INCH,
+      turn: "right",
+      targetLevelId: "missing-lvl",
+    });
+    expect(validateProject(badTarget).ok).toBe(false);
   });
 
   it("rejects malformed JSON and future schema versions", () => {

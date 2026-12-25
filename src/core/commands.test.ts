@@ -851,3 +851,94 @@ describe("Sprint 6 room names and copy/paste", () => {
     expect(history.state.levels[0]!.openings).toHaveLength(1);
   });
 });
+
+describe("Sprint 8 stair commands", () => {
+  it("adds, edits, batches drags, clears deleted targetLevelId, and deletes stairs", () => {
+    const history = new CommandHistory(makeBaseProject());
+    history.execute({
+      type: "addLevel",
+      id: "lvl-2",
+      name: "Level 2",
+      elevation: 8 * NM_PER_FOOT,
+    });
+
+    expect(
+      history.execute({
+        type: "addStair",
+        levelId: "lvl-1",
+        stair: {
+          id: "st-1",
+          kind: "straight",
+          x: 0,
+          y: 0,
+          rotationDeg: 0,
+          width: 3 * NM_PER_FOOT,
+          totalRise: 8 * NM_PER_FOOT,
+          riserCount: 14,
+          treadRun: 10 * NM_PER_INCH,
+          turn: "right",
+          targetLevelId: "lvl-2",
+        },
+      }).ok,
+    ).toBe(true);
+
+    // Reject riserCount < 2
+    expect(
+      history.execute({
+        type: "updateStair",
+        levelId: "lvl-1",
+        stairId: "st-1",
+        riserCount: 1,
+      }).ok,
+    ).toBe(false);
+
+    // Change shape, turn, rotation, and rise/run
+    expect(
+      history.execute({
+        type: "updateStair",
+        levelId: "lvl-1",
+        stairId: "st-1",
+        kind: "u",
+        turn: "left",
+        rotationDeg: 450, // wraps to 90°
+        riserCount: 16,
+        treadRun: 11 * NM_PER_INCH,
+      }).ok,
+    ).toBe(true);
+    expect(history.state.levels[0]!.stairs[0]).toMatchObject({
+      kind: "u",
+      turn: "left",
+      rotationDeg: 90,
+      riserCount: 16,
+      treadRun: 11 * NM_PER_INCH,
+    });
+
+    // Batched drag undoes in one step
+    history.beginBatch("Move stair");
+    for (let i = 1; i <= 10; i++) {
+      history.execute({
+        type: "updateStair",
+        levelId: "lvl-1",
+        stairId: "st-1",
+        x: i * NM_PER_FOOT,
+        y: i * NM_PER_INCH,
+      });
+    }
+    expect(history.commitBatch()).toBe(true);
+    expect(history.state.levels[0]!.stairs[0]!.x).toBe(10 * NM_PER_FOOT);
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels[0]!.stairs[0]!.x).toBe(0);
+
+    // Deleting target level clears targetLevelId on the stair cleanly
+    expect(history.execute({ type: "deleteLevel", levelId: "lvl-2" }).ok).toBe(true);
+    expect("targetLevelId" in history.state.levels[0]!.stairs[0]!).toBe(false);
+
+    // Delete + undo restores stair
+    expect(
+      history.execute({ type: "deleteStair", levelId: "lvl-1", stairId: "st-1" }).ok,
+    ).toBe(true);
+    expect(history.state.levels[0]!.stairs).toHaveLength(0);
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels[0]!.stairs).toHaveLength(1);
+  });
+});

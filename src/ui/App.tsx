@@ -7,6 +7,7 @@ import { OpeningInspector } from "./OpeningInspector";
 import { ProjectDialog } from "./ProjectDialog";
 import { RoomInspector } from "./RoomInspector";
 import { ShortcutsDialog } from "./ShortcutsDialog";
+import { StairInspector } from "./StairInspector";
 import { useEditorStore } from "./store";
 
 const Scene3D = lazy(() => import("../viewer3d/Scene3D"));
@@ -117,6 +118,8 @@ export function App() {
         setTool("door");
       } else if (key === "i") {
         setTool("window");
+      } else if (key === "s") {
+        setTool("stair");
       } else if (key === "h") {
         setTool("pan");
       } else if (key === "g") {
@@ -223,6 +226,14 @@ export function App() {
             title="Place window (I)"
           >
             Window
+          </button>
+          <button
+            type="button"
+            className={tool === "stair" ? "tool-btn active" : "tool-btn"}
+            onClick={() => setTool("stair")}
+            title="Place stair (S)"
+          >
+            Stair
           </button>
           <button
             type="button"
@@ -370,6 +381,7 @@ export function App() {
             <FirstRunHint />
             <OpeningInspector />
             <RoomInspector />
+            <StairInspector />
           </section>
         )}
         {viewMode !== "2d" && (

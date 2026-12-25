@@ -9,6 +9,7 @@ const SHORTCUTS: Array<{ keys: string; description: string }> = [
   { keys: "W", description: "Draw wall tool" },
   { keys: "D", description: "Place door tool" },
   { keys: "I", description: "Place window tool" },
+  { keys: "S", description: "Place stair tool" },
   { keys: "H / Space+Drag", description: "Pan 2D canvas" },
   { keys: "Alt (hold)", description: "Bypass snapping temporarily" },
   { keys: "G", description: "Toggle snap on/off" },
