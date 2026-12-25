@@ -4,6 +4,7 @@ import {
   buildOpeningInsertsNm,
   buildWallSegmentsNm,
   computeLevelBoundsNm,
+  detectRooms,
   effectiveWallHeightNm,
   NM_PER_FOOT,
   type Level,
@@ -95,6 +96,46 @@ export const LevelMeshes = memo(function LevelMeshes({
       slab.position.set(centerX, elevationM - SLAB_THICKNESS_M / 2, centerZ);
       slab.receiveShadow = true;
       root.add(slab);
+    }
+
+    // Derived room floors using THREE.Shape + hole cutouts (matches L-shapes & nested rooms).
+    const roomFloorMat = new THREE.MeshStandardMaterial({
+      color: 0xf1ece1,
+      roughness: 0.9,
+      metalness: 0.0,
+    });
+    const rooms = detectRooms(level);
+    for (const room of rooms) {
+      if (room.outer.length < 3) {
+        continue;
+      }
+      const shape = new THREE.Shape();
+      // Rotate -PI/2 around X maps shape (x, -planY, 0) -> world (x, 0, +planY).
+      shape.moveTo(nmToMeters(room.outer[0]!.x), -nmToMeters(room.outer[0]!.y));
+      for (let i = 1; i < room.outer.length; i++) {
+        const pt = room.outer[i]!;
+        shape.lineTo(nmToMeters(pt.x), -nmToMeters(pt.y));
+      }
+      shape.closePath();
+
+      for (const hole of room.holes) {
+        if (hole.length < 3) continue;
+        const holePath = new THREE.Path();
+        holePath.moveTo(nmToMeters(hole[0]!.x), -nmToMeters(hole[0]!.y));
+        for (let i = 1; i < hole.length; i++) {
+          const pt = hole[i]!;
+          holePath.lineTo(nmToMeters(pt.x), -nmToMeters(pt.y));
+        }
+        holePath.closePath();
+        shape.holes.push(holePath);
+      }
+
+      const geo = new THREE.ShapeGeometry(shape);
+      const mesh = new THREE.Mesh(geo, roomFloorMat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = elevationM + 0.004;
+      mesh.receiveShadow = true;
+      root.add(mesh);
     }
 
     // Track max thickness & height at each node to place seamless corner caps.

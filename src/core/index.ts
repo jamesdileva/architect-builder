@@ -105,3 +105,13 @@ export {
   type OpeningInsertNm,
   type WallBoxSegmentNm,
 } from "./wallMesh";
+
+export {
+  SQ_FT_PER_SQ_M,
+  detectRooms,
+  formatArea,
+  isPointInPolygon,
+  isPointInRoom,
+  signedPolygonAreaSqM,
+  type DetectedRoom,
+} from "./rooms";

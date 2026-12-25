@@ -12,8 +12,10 @@ import {
   type DoorSwing,
   type Level,
   type Node,
+  type Opening,
   type OpeningType,
   type Project,
+  type Wall,
 } from "./model";
 import {
   DEFAULT_DOOR_SWING,
@@ -114,7 +116,22 @@ export type Command =
       sill?: number;
       swing?: DoorSwing;
     }
-  | { type: "deleteOpening"; levelId: string; openingId: string };
+  | { type: "deleteOpening"; levelId: string; openingId: string }
+  | {
+      type: "setRoomName";
+      levelId: string;
+      roomId: string;
+      name: string;
+      anchorX: number;
+      anchorY: number;
+    }
+  | {
+      type: "pasteSubgraph";
+      levelId: string;
+      nodes: Node[];
+      walls: Wall[];
+      openings: Opening[];
+    };
 
 export interface HistoryEntry {
   label: string;
@@ -199,6 +216,10 @@ function defaultLabelFor(command: Command): string {
       return "Update opening";
     case "deleteOpening":
       return "Delete opening";
+    case "setRoomName":
+      return "Rename room";
+    case "pasteSubgraph":
+      return "Paste";
   }
 }
 
@@ -694,6 +715,82 @@ function mutateDraft(draft: Project, command: Command): void {
         );
       }
       level.openings.splice(index, 1);
+      return;
+    }
+    case "setRoomName": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      assertCoordNm(command.anchorX, "Room anchor x");
+      assertCoordNm(command.anchorY, "Room anchor y");
+      const trimmed = command.name.trim();
+      const idx = level.rooms.findIndex((r) => r.id === command.roomId);
+      if (trimmed.length === 0) {
+        if (idx !== -1) {
+          level.rooms.splice(idx, 1);
+        }
+        return;
+      }
+      if (idx !== -1) {
+        level.rooms[idx]!.name = trimmed;
+        level.rooms[idx]!.anchorX = command.anchorX;
+        level.rooms[idx]!.anchorY = command.anchorY;
+      } else {
+        level.rooms.push({
+          id: command.roomId,
+          name: trimmed,
+          anchorX: command.anchorX,
+          anchorY: command.anchorY,
+        });
+      }
+      return;
+    }
+    case "pasteSubgraph": {
+      const level = findLevelOrThrow(draft, command.levelId);
+      if (command.walls.length === 0 && command.nodes.length === 0) {
+        throw new CommandValidationError("Nothing to paste");
+      }
+      for (const n of command.nodes) {
+        if (level.nodes.some((existing) => existing.id === n.id)) {
+          throw new CommandValidationError(`Node "${n.id}" already exists`);
+        }
+        assertCoordNm(n.x, "Node x");
+        assertCoordNm(n.y, "Node y");
+        level.nodes.push({ id: n.id, x: n.x, y: n.y });
+      }
+      for (const w of command.walls) {
+        if (level.walls.some((existing) => existing.id === w.id)) {
+          throw new CommandValidationError(`Wall "${w.id}" already exists`);
+        }
+        const start = level.nodes.find((n) => n.id === w.startNodeId);
+        const end = level.nodes.find((n) => n.id === w.endNodeId);
+        if (!start || !end) {
+          throw new CommandValidationError(
+            "Pasted wall endpoints must reference existing nodes",
+          );
+        }
+        assertPositiveIntNm(w.thickness, "Wall thickness");
+        if (w.height !== undefined) {
+          assertPositiveIntNm(w.height, "Wall height");
+        }
+        assertNoOverlappingWall(level, start.x, start.y, end.x, end.y);
+        level.walls.push({
+          id: w.id,
+          startNodeId: w.startNodeId,
+          endNodeId: w.endNodeId,
+          thickness: w.thickness,
+          ...(w.height !== undefined ? { height: w.height } : {}),
+        });
+      }
+      for (const o of command.openings) {
+        const wall = level.walls.find((w) => w.id === o.wallId);
+        if (!wall) {
+          throw new CommandValidationError(`Wall "${o.wallId}" not found`);
+        }
+        const fit = validateOpeningFit(level, wall, o);
+        if (!fit.ok) {
+          throw new CommandValidationError(fit.error);
+        }
+        level.openings.push({ ...o });
+      }
       return;
     }
   }

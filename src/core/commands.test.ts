@@ -730,3 +730,124 @@ describe("Sprint 2 wall overlap, splitting, and atomic placement", () => {
     ]);
   });
 });
+
+describe("Sprint 6 room names and copy/paste", () => {
+  it("creates, updates, clears, and undoes room metadata", () => {
+    const history = new CommandHistory(makeBaseProject());
+
+    expect(
+      history.execute({
+        type: "setRoomName",
+        levelId: "lvl-1",
+        roomId: "room-1",
+        name: "  Kitchen  ",
+        anchorX: 5 * NM_PER_FOOT,
+        anchorY: 4 * NM_PER_FOOT,
+      }).ok,
+    ).toBe(true);
+    expect(history.state.levels[0]!.rooms).toEqual([
+      {
+        id: "room-1",
+        name: "Kitchen",
+        anchorX: 5 * NM_PER_FOOT,
+        anchorY: 4 * NM_PER_FOOT,
+      },
+    ]);
+
+    history.execute({
+      type: "setRoomName",
+      levelId: "lvl-1",
+      roomId: "room-1",
+      name: "Dining Room",
+      anchorX: 5 * NM_PER_FOOT,
+      anchorY: 4 * NM_PER_FOOT,
+    });
+    expect(history.state.levels[0]!.rooms[0]!.name).toBe("Dining Room");
+
+    // Empty name removes metadata
+    history.execute({
+      type: "setRoomName",
+      levelId: "lvl-1",
+      roomId: "room-1",
+      name: "   ",
+      anchorX: 5 * NM_PER_FOOT,
+      anchorY: 4 * NM_PER_FOOT,
+    });
+    expect(history.state.levels[0]!.rooms).toHaveLength(0);
+
+    // Undo restores Dining Room
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels[0]!.rooms[0]!.name).toBe("Dining Room");
+  });
+
+  it("pastes a wall and attached opening in one atomic undo step", () => {
+    const history = new CommandHistory(makeBaseProject());
+    history.execute({ type: "addNode", levelId: "lvl-1", id: "n1", x: 0, y: 0 });
+    history.execute({
+      type: "addNode",
+      levelId: "lvl-1",
+      id: "n2",
+      x: 10 * NM_PER_FOOT,
+      y: 0,
+    });
+    history.execute({
+      type: "addWall",
+      levelId: "lvl-1",
+      id: "w1",
+      startNodeId: "n1",
+      endNodeId: "n2",
+    });
+    history.execute({
+      type: "addOpening",
+      levelId: "lvl-1",
+      id: "d1",
+      wallId: "w1",
+      openingType: "door",
+      offset: 2 * NM_PER_FOOT,
+      width: 3 * NM_PER_FOOT,
+      height: 7 * NM_PER_FOOT,
+      sill: 0,
+      swing: "in-left",
+    });
+
+    const undoBefore = history.undoCount;
+    const res = history.execute({
+      type: "pasteSubgraph",
+      levelId: "lvl-1",
+      nodes: [
+        { id: "n1-copy", x: NM_PER_FOOT, y: NM_PER_FOOT },
+        { id: "n2-copy", x: 11 * NM_PER_FOOT, y: NM_PER_FOOT },
+      ],
+      walls: [
+        {
+          id: "w1-copy",
+          startNodeId: "n1-copy",
+          endNodeId: "n2-copy",
+          thickness: DEFAULT_WALL_THICKNESS_NM,
+        },
+      ],
+      openings: [
+        {
+          id: "d1-copy",
+          wallId: "w1-copy",
+          type: "door",
+          offset: 2 * NM_PER_FOOT,
+          width: 3 * NM_PER_FOOT,
+          height: 7 * NM_PER_FOOT,
+          sill: 0,
+          swing: "in-left",
+        },
+      ],
+    });
+    expect(res.ok).toBe(true);
+    expect(history.undoCount).toBe(undoBefore + 1);
+    expect(history.state.levels[0]!.walls).toHaveLength(2);
+    expect(history.state.levels[0]!.openings).toHaveLength(2);
+
+    // One undo removes the pasted wall, its nodes, and its door
+    expect(history.undo()).toBe(true);
+    expect(history.state.levels[0]!.nodes).toHaveLength(2);
+    expect(history.state.levels[0]!.walls).toHaveLength(1);
+    expect(history.state.levels[0]!.openings).toHaveLength(1);
+  });
+});

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Arc, Circle, Group, Layer, Line, Rect, Stage, Text } from "react-konva";
+import { Arc, Circle, Group, Layer, Line, Rect, Shape, Stage, Text } from "react-konva";
 import type Konva from "konva";
 import {
   DEFAULT_DOOR_HEIGHT_NM,
@@ -16,6 +16,8 @@ import {
   computeSnapPoint,
   computeWallPolygons,
   defaultGridStepNm,
+  detectRooms,
+  formatArea,
   formatLength,
   openingWorldGeometry,
   parseLength,
@@ -119,8 +121,9 @@ export function FloorPlanCanvas() {
     [level.nodes],
   );
 
-  // Derived view-only wall polygons (never stored on the model).
+  // Derived view-only wall polygons and detected rooms (never stored on the model).
   const wallPolygons = useMemo(() => computeWallPolygons(level), [level]);
+  const detectedRooms = useMemo(() => detectRooms(level), [level]);
 
   // Keep canvas sized to its container.
   useEffect(() => {
@@ -927,6 +930,104 @@ export function FloorPlanCanvas() {
               listening={false}
             />
           ))}
+        </Layer>
+
+        {/* Rooms layer (derived closed loops with hole cutouts) */}
+        <Layer>
+          {detectedRooms.map((room) => {
+            const isSelected =
+              selection?.kind === "room" && selection.key === room.key;
+            const anchorScreen = worldToScreen(room.anchor, viewport);
+            const areaText = formatArea(room.areaSqM, displayUnit);
+            return (
+              <Group key={room.key}>
+                <Shape
+                  fill={isSelected ? "rgba(59, 130, 246, 0.16)" : "rgba(226, 232, 240, 0.38)"}
+                  sceneFunc={(ctx) => {
+                    ctx.beginPath();
+                    const traceLoop = (loop: ReadonlyArray<Point2D>) => {
+                      if (loop.length < 3) return;
+                      const first = worldToScreen(loop[0]!, viewport);
+                      ctx.moveTo(first.x, first.y);
+                      for (let i = 1; i < loop.length; i++) {
+                        const pt = worldToScreen(loop[i]!, viewport);
+                        ctx.lineTo(pt.x, pt.y);
+                      }
+                      ctx.closePath();
+                    };
+                    traceLoop(room.outer);
+                    for (const hole of room.holes) {
+                      traceLoop(hole);
+                    }
+                    ctx.fillStyle = isSelected
+                      ? "rgba(59, 130, 246, 0.16)"
+                      : "rgba(226, 232, 240, 0.38)";
+                    // Even-odd fill cuts out nested room holes cleanly.
+                    ctx.fill("evenodd");
+                  }}
+                  hitFunc={(ctx, shape) => {
+                    ctx.beginPath();
+                    const traceLoop = (loop: ReadonlyArray<Point2D>) => {
+                      if (loop.length < 3) return;
+                      const first = worldToScreen(loop[0]!, viewport);
+                      ctx.moveTo(first.x, first.y);
+                      for (let i = 1; i < loop.length; i++) {
+                        const pt = worldToScreen(loop[i]!, viewport);
+                        ctx.lineTo(pt.x, pt.y);
+                      }
+                      ctx.closePath();
+                    };
+                    traceLoop(room.outer);
+                    for (const hole of room.holes) {
+                      traceLoop(hole);
+                    }
+                    ctx.fillStrokeShape(shape);
+                  }}
+                  onClick={(e) => {
+                    if (tool !== "select") {
+                      return;
+                    }
+                    e.cancelBubble = true;
+                    setSelection({ kind: "room", key: room.key });
+                  }}
+                />
+                <Group
+                  x={anchorScreen.x}
+                  y={anchorScreen.y}
+                  listening={tool === "select"}
+                  onClick={(e) => {
+                    if (tool !== "select") {
+                      return;
+                    }
+                    e.cancelBubble = true;
+                    setSelection({ kind: "room", key: room.key });
+                  }}
+                >
+                  <Text
+                    text={room.name}
+                    fontSize={12}
+                    fontStyle="bold"
+                    fontFamily="Segoe UI, system-ui, sans-serif"
+                    fill={isSelected ? "#1d4ed8" : "#334155"}
+                    align="center"
+                    width={140}
+                    offsetX={70}
+                    offsetY={14}
+                  />
+                  <Text
+                    text={areaText}
+                    fontSize={11}
+                    fontFamily="Segoe UI, system-ui, sans-serif"
+                    fill="#64748b"
+                    align="center"
+                    width={140}
+                    offsetX={70}
+                    offsetY={-1}
+                  />
+                </Group>
+              </Group>
+            );
+          })}
         </Layer>
 
         {/* Walls layer (derived mitred polygons) */}

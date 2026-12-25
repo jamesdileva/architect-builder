@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import {
   CommandHistory,
+  NM_PER_CM,
+  NM_PER_FOOT,
   createProject,
   deserializeProject,
   serializeProject,
@@ -8,7 +10,10 @@ import {
   type CommandResult,
   type DisplayUnit,
   type Level,
+  type Node,
+  type Opening,
   type Project,
+  type Wall,
 } from "../core";
 import {
   AutosaveController,
@@ -30,7 +35,15 @@ export type Selection =
   | { kind: "wall"; id: string }
   | { kind: "node"; id: string }
   | { kind: "opening"; id: string }
+  | { kind: "room"; key: string }
   | null;
+
+interface ClipboardPayload {
+  nodes: Node[];
+  walls: Wall[];
+  openings: Opening[];
+  pasteCount: number;
+}
 
 export interface SnapshotInfo extends SnapshotSummary {
   projectName?: string;
@@ -72,6 +85,7 @@ export interface EditorState {
   snapEnabled: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  hasClipboard: boolean;
   statusMessage: string | null;
   saveStatus: SaveStatus;
   saveError: string | null;
@@ -96,6 +110,8 @@ export interface EditorState {
   commitBatch: () => void;
   cancelBatch: () => void;
   deleteSelection: () => void;
+  copySelection: () => void;
+  pasteClipboard: () => void;
 
   initializeStorage: () => Promise<void>;
   saveNow: (createSnapshot?: boolean) => Promise<boolean>;
@@ -129,6 +145,7 @@ export function getActiveLevel(
 
 let autosave: AutosaveController | null = null;
 let initialized = false;
+let clipboard: ClipboardPayload | null = null;
 
 function replaceActiveProject(
   nextProject: Project,
@@ -141,6 +158,7 @@ function replaceActiveProject(
     selection: null,
     canUndo: false,
     canRedo: false,
+    hasClipboard: false,
     statusMessage: null,
   });
 }
@@ -162,6 +180,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     snapEnabled: true,
     canUndo: false,
     canRedo: false,
+    hasClipboard: false,
     statusMessage: null,
     saveStatus: "idle",
     saveError: null,
@@ -240,7 +259,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     deleteSelection: () => {
       const { selection, activeLevelId, execute } = get();
-      if (!selection) {
+      if (!selection || selection.kind === "room") {
         return;
       }
       const result =
@@ -263,6 +282,81 @@ export const useEditorStore = create<EditorState>((set, get) => {
               });
       if (result.ok) {
         set({ selection: null });
+      }
+    },
+
+    copySelection: () => {
+      const { selection, project, activeLevelId } = get();
+      if (!selection || selection.kind !== "wall") {
+        set({ statusMessage: "Select a wall to copy (Ctrl+C)" });
+        return;
+      }
+      const level = getActiveLevel({ project, activeLevelId });
+      const wall = level.walls.find((w) => w.id === selection.id);
+      if (!wall) {
+        return;
+      }
+      const start = level.nodes.find((n) => n.id === wall.startNodeId);
+      const end = level.nodes.find((n) => n.id === wall.endNodeId);
+      if (!start || !end) {
+        return;
+      }
+      const openings = level.openings
+        .filter((o) => o.wallId === wall.id)
+        .map((o) => ({ ...o }));
+      clipboard = {
+        nodes: [{ ...start }, { ...end }],
+        walls: [{ ...wall }],
+        openings,
+        pasteCount: 0,
+      };
+      set({ hasClipboard: true, statusMessage: "Copied wall" });
+    },
+
+    pasteClipboard: () => {
+      if (!clipboard) {
+        return;
+      }
+      const { project, activeLevelId, execute } = get();
+      clipboard.pasteCount += 1;
+      const step =
+        project.displayUnit === "imperial" ? NM_PER_FOOT : 50 * NM_PER_CM;
+      const offset = step * clipboard.pasteCount;
+
+      const nodeIdMap = new Map<string, string>();
+      const newNodes: Node[] = clipboard.nodes.map((n) => {
+        const newId = generateId("n");
+        nodeIdMap.set(n.id, newId);
+        return { id: newId, x: n.x + offset, y: n.y + offset };
+      });
+
+      const wallIdMap = new Map<string, string>();
+      const newWalls: Wall[] = clipboard.walls.map((w) => {
+        const newId = generateId("w");
+        wallIdMap.set(w.id, newId);
+        return {
+          ...w,
+          id: newId,
+          startNodeId: nodeIdMap.get(w.startNodeId)!,
+          endNodeId: nodeIdMap.get(w.endNodeId)!,
+        };
+      });
+
+      const newOpenings: Opening[] = clipboard.openings.map((o) => ({
+        ...o,
+        id: generateId(o.type === "door" ? "door" : "win"),
+        wallId: wallIdMap.get(o.wallId)!,
+      }));
+
+      const res = execute({
+        type: "pasteSubgraph",
+        levelId: activeLevelId,
+        nodes: newNodes,
+        walls: newWalls,
+        openings: newOpenings,
+      });
+      if (res.ok && newWalls[0]) {
+        set({ selection: { kind: "wall", id: newWalls[0].id } });
       }
     },
 

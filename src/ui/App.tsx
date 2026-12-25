@@ -2,12 +2,15 @@ import { Suspense, lazy, useEffect, useState } from "react";
 import { FloorPlanCanvas } from "../editor2d/FloorPlanCanvas";
 import { OpeningInspector } from "./OpeningInspector";
 import { ProjectDialog } from "./ProjectDialog";
+import { RoomInspector } from "./RoomInspector";
+import { ShortcutsDialog } from "./ShortcutsDialog";
 import { useEditorStore } from "./store";
 
 const Scene3D = lazy(() => import("../viewer3d/Scene3D"));
 
 export function App() {
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const project = useEditorStore((s) => s.project);
   const tool = useEditorStore((s) => s.tool);
@@ -27,6 +30,8 @@ export function App() {
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
   const deleteSelection = useEditorStore((s) => s.deleteSelection);
+  const copySelection = useEditorStore((s) => s.copySelection);
+  const pasteClipboard = useEditorStore((s) => s.pasteClipboard);
   const resetView = useEditorStore((s) => s.resetView);
   const initializeStorage = useEditorStore((s) => s.initializeStorage);
   const saveNow = useEditorStore((s) => s.saveNow);
@@ -66,7 +71,7 @@ export function App() {
         return;
       }
 
-      if (projectsOpen) {
+      if (projectsOpen || shortcutsOpen) {
         return;
       }
 
@@ -82,6 +87,16 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
         e.preventDefault();
         redo();
+        return;
+      }
+      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        copySelection();
+        return;
+      }
+      if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        pasteClipboard();
         return;
       }
 
@@ -100,6 +115,24 @@ export function App() {
         setTool("window");
       } else if (key === "h") {
         setTool("pan");
+      } else if (key === "g") {
+        toggleSnap();
+      } else if (key === "u") {
+        setDisplayUnit(
+          useEditorStore.getState().project.displayUnit === "imperial"
+            ? "metric"
+            : "imperial",
+        );
+      } else if (key === "1") {
+        setViewMode("2d");
+      } else if (key === "2") {
+        setViewMode("split");
+      } else if (key === "3") {
+        setViewMode("3d");
+      } else if (key === "0") {
+        resetView(window.innerWidth, window.innerHeight - 44);
+      } else if (e.key === "?") {
+        setShortcutsOpen((open) => !open);
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         deleteSelection();
@@ -108,7 +141,21 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setTool, undo, redo, deleteSelection, saveNow, projectsOpen]);
+  }, [
+    setTool,
+    setViewMode,
+    toggleSnap,
+    setDisplayUnit,
+    resetView,
+    undo,
+    redo,
+    deleteSelection,
+    copySelection,
+    pasteClipboard,
+    saveNow,
+    projectsOpen,
+    shortcutsOpen,
+  ]);
 
   const displayUnit = project.displayUnit;
   const saveLabel =
@@ -281,10 +328,18 @@ export function App() {
           )}
           <span
             className="centreline-badge"
-            title="All wall lengths are measured centreline-to-centreline. Not a construction, structural, or permit tool."
+            title="All wall lengths and room areas are measured centreline-to-centreline. Not a construction, structural, or permit tool."
           >
             Centreline dims
           </span>
+          <button
+            type="button"
+            className="tool-btn"
+            onClick={() => setShortcutsOpen(true)}
+            title="Keyboard shortcuts (?)"
+          >
+            ?
+          </button>
         </div>
 
         {statusMessage && (
@@ -299,6 +354,7 @@ export function App() {
           <section className="pane-2d">
             <FloorPlanCanvas />
             <OpeningInspector />
+            <RoomInspector />
           </section>
         )}
         {viewMode !== "2d" && (
@@ -311,6 +367,9 @@ export function App() {
       </main>
 
       {projectsOpen && <ProjectDialog onClose={() => setProjectsOpen(false)} />}
+      {shortcutsOpen && (
+        <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />
+      )}
     </div>
   );
 }
